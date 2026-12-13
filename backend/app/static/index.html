@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TabShift — 타브 악보 키 변환</title>
+  <link rel="stylesheet" href="/style.css?v=4">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <h1>TabShift</h1>
+      <p class="sub">일렉기타 타브 악보 PDF의 키를 바꿔 드립니다. 개방현은 앞뒤 운지에 맞춰 다른 줄로 옮깁니다.</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- 1. 업로드 -->
+    <section class="card" id="upload-card">
+      <h2><span class="step">1</span>악보 올리기</h2>
+      <label id="dropzone" class="dropzone" tabindex="0">
+        <input id="file-input" type="file" accept="application/pdf,.pdf" hidden>
+        <div class="dz-icon" aria-hidden="true">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 17v-6"/><path d="m9 13 3-3 3 3"/></svg>
+        </div>
+        <div class="dz-main">PDF를 여기로 끌어다 놓거나 <u>클릭해서 고르세요</u></div>
+        <div class="dz-hint">최대 20MB · 30페이지 · 악보 프로그램에서 내보낸 PDF</div>
+      </label>
+      <div id="file-info" class="file-info" hidden></div>
+      <div id="upload-error" class="alert error" hidden></div>
+    </section>
+
+    <!-- 2. 키 선택 -->
+    <section class="card" id="option-card" aria-disabled="true">
+      <h2><span class="step">2</span>키 선택</h2>
+      <div class="key-row">
+        <div class="stepper" role="group" aria-label="키 변경">
+          <button id="minus" class="step-btn" aria-label="반음 내리기">−</button>
+          <output id="semi" class="semi">0</output>
+          <button id="plus" class="step-btn" aria-label="반음 올리기">+</button>
+        </div>
+        <div class="key-label">
+          <div id="semi-text" class="semi-text">키를 골라 주세요</div>
+          <div id="key-text" class="key-text"></div>
+        </div>
+      </div>
+      <div class="quick" id="quick">
+        <button data-v="-2">−2</button><button data-v="-1">−1</button><button data-v="1">+1</button><button data-v="2">+2</button>
+      </div>
+      <label class="check"><input type="checkbox" id="capo"> <span>카포 사용 <span id="capo-hint" class="muted"></span></span></label>
+      <label class="check"><input type="checkbox" id="notation" checked> 오선보도 함께 변환</label>
+      <div class="adv">
+        <label>내 기타 프렛 수
+          <select id="max-fret"><option value="21">21프렛</option><option value="22" selected>22프렛 (기본)</option><option value="24">24프렛</option></select>
+        </label>
+        <p class="muted">튜닝은 표준(EADGBE)만 지원합니다.</p>
+      </div>
+      <button id="convert" class="primary" disabled>변환하기</button>
+      <div id="convert-status" class="status" hidden></div>
+    </section>
+
+    <!-- 3. 결과 -->
+    <section class="card" id="result-card" hidden>
+      <h2><span class="step">3</span>결과</h2>
+      <div class="result-head">
+        <div>
+          <div id="result-title" class="result-title"></div>
+          <div id="result-sub" class="muted"></div>
+        </div>
+        <div class="downloads">
+          <a id="dl-result" class="primary btn" href="#">PDF 다운로드</a>
+          <a id="dl-marked" class="secondary btn" href="#">변경 표시본</a>
+        </div>
+      </div>
+      <div id="stale" class="alert warn" hidden>설정을 바꿨습니다. 새 결과를 보려면 다시 <b>변환하기</b>를 누르세요.</div>
+      <div id="chips" class="chips"></div>
+      <div id="warnings"></div>
+
+      <div class="viewer">
+        <div class="viewer-bar">
+          <div class="seg" role="tablist">
+            <button data-which="original">원본</button>
+            <button data-which="result" class="on">결과</button>
+            <button data-which="marked">변경 표시</button>
+          </div>
+          <div class="pager">
+            <button id="prev" aria-label="이전 페이지">‹</button>
+            <span id="page-label">1 / 1</span>
+            <button id="next" aria-label="다음 페이지">›</button>
+          </div>
+        </div>
+        <div id="legend" class="legend" hidden>
+          <span><i style="background:#0059d9"></i>다른 줄로 옮김</span>
+          <span><i style="background:#e66600"></i>옥타브 변경</span>
+          <span><i style="background:#008c4d"></i>빈 줄 채움</span>
+          <span><i style="background:#8c1abf"></i>하모닉스 자리 이동</span>
+          <span><i style="background:#d91a1a"></i>하모닉스 → 일반음</span>
+        </div>
+        <div class="page-frame"><img id="page-img" alt="악보 미리보기"></div>
+      </div>
+
+      <details class="changes" id="chord-box">
+        <summary>코드 변환 목록</summary>
+        <div id="chord-list" class="chord-list"></div>
+      </details>
+      <details class="changes" id="change-box">
+        <summary id="change-summary">옮긴 음 목록</summary>
+        <ul id="change-list"></ul>
+      </details>
+    </section>
+
+    <footer class="notes">
+      <p>올린 파일과 결과는 <b>1시간 후 자동으로 삭제</b>되며 다른 사람에게 공유되지 않습니다. 이용 권한이 있는 악보만 올려 주세요.</p>
+      <p>오선보 변환은 <b>Finale로 만든 악보</b>(악보바다 등)의 높은음자리표만 지원합니다. 지원하지 않는 악보는 타브와 코드만 바뀌고, 결과에 안내가 나옵니다.</p>
+    </footer>
+  </main>
+  <script src="/app.js?v=4"></script>
+</body>
+</html>

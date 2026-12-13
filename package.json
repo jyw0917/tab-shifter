@@ -1,0 +1,10 @@
+{
+  "name": "tab-transpose",
+  "version": "0.1.0",
+  "private": true,
+  "description": "일렉기타 타브 악보 PDF 키 변환",
+  "scripts": {
+    "dev": ".venv\\Scripts\\python -m uvicorn app.main:app --port 8000 --app-dir backend",
+    "test": "cd backend && ..\\.venv\\Scripts\\python -m pytest -q"
+  }
+}

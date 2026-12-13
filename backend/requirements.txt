@@ -1,0 +1,5 @@
+# 운영(Docker, Python 3.12) 기준. 로컬 Python 3.7 venv에서는 pip가 호환 버전을 골라 설치한다.
+pymupdf>=1.22
+fastapi>=0.100
+uvicorn>=0.22
+python-multipart>=0.0.6

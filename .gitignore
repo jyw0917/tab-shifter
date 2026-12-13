@@ -1,0 +1,28 @@
+# 파이썬·Node
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+
+# 비밀값
+.env
+.env.*
+!.env.example
+
+# 업로드·변환 결과 (서버가 만드는 임시 파일)
+backend/data/
+poc/results/
+poc/compare/
+
+# 저작권 있는 악보는 저장소에 올리지 않는다
+samples/
+*.pdf
+
+# 로그·OS·편집기
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
