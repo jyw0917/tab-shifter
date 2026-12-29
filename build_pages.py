@@ -10,7 +10,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 APP, DIST = ROOT / "backend" / "app", ROOT / "dist"
-PY = ["service.py", "browser.py", "engine/__init__.py", "engine/transpose.py", "engine/notation.py", "engine/relocate.py"]
+PY = ["service.py", "browser.py", "engine/__init__.py", "engine/transpose.py", "engine/notation.py", "engine/relocate.py",
+      "engine/image_read.py", "engine/image_chords.py", "engine/image_score.py"]
 
 
 def build(version: str):

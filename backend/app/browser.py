@@ -8,6 +8,7 @@ from .service import (MAX_MB, ScoreError, analyze_upload, check_request, check_s
                       read_meta, result_name)
 
 STORAGE = Path("/scores")
+on_progress = None  # worker.js가 넣는 함수(끝난 쪽, 전체 쪽)
 
 
 def keep_only(kind: str, name: str):
@@ -33,7 +34,7 @@ def do_transpose(**req):
     src = STORAGE / req.upload_id
     check_request(req)
     check_score(req, read_meta(src)["analysis"])
-    job = convert(req, src, STORAGE)
+    job = convert(req, src, STORAGE, on_progress)
     keep_only("job", job["job_id"])
     return job
 

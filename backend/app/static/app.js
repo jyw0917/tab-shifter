@@ -123,7 +123,8 @@ function renderFileInfo(info) {
   const tags = [`${info.pages}페이지`];
   if (info.frets) tags.push(`타브 ${info.tab_staves}줄`, `숫자 ${info.frets}개`);
   else if (info.note_staves) tags.push(`오선 ${info.note_staves}줄`);
-  tags.push(`코드 ${info.chords}개`);
+  if (info.image) tags.push("그림 악보");
+  else tags.push(`코드 ${info.chords}개`);
   if (info.key) tags.push(`원키(추정) ${pretty(info.key)}`);
   for (const t of tags) {
     const s = document.createElement("span");
@@ -179,13 +180,15 @@ $("#convert").addEventListener("click", convert);
 async function convert() {
   const st = $("#convert-status");
   st.hidden = false;
-  st.innerHTML = '<span class="spinner"></span> 악보를 바꾸는 중… <span class="muted">' + (inBrowser ? "(휴대폰에서는 조금 더 걸립니다)" : "(다른 사람이 변환 중이면 조금 더 걸립니다)") + "</span>";
+  const image = state.upload.image;
+  st.innerHTML = '<span class="spinner"></span> 악보를 바꾸는 중… <span class="muted" id="convert-note">' + (image ? "(그림 악보는 한 음씩 읽어야 해서 한 쪽에 몇 초씩 걸립니다)" : inBrowser ? "(휴대폰에서는 조금 더 걸립니다)" : "(다른 사람이 변환 중이면 조금 더 걸립니다)") + "</span>";
   const key = settingsKey(), kind = state.kind, uploadId = state.upload.upload_id;
   const changed = () => kind !== state.kind || !state.upload || uploadId !== state.upload.upload_id; // 그 사이 종류나 악보를 바꿨다
   state.converting = true;
   updateOptions();
   try {
-    const job = await backend.transpose({ upload_id: uploadId, kind, semitones: state.semi, max_fret: kind === "keys" ? null : +$("#max-fret").value, capo: useCapo() });
+    const job = await backend.transpose({ upload_id: uploadId, kind, semitones: state.semi, max_fret: kind === "keys" ? null : +$("#max-fret").value, capo: useCapo() },
+      (p) => { const el = $("#convert-note"); if (el) el.textContent = `(${Math.round(p * 100)}%${image ? " · 그림 악보를 한 음씩 읽고 있습니다" : ""})`; });
     if (changed()) { st.hidden = true; return; }
     state.job = job;
     state.converted = key;
@@ -218,14 +221,17 @@ const sigText = (f) => f === 0 ? "조표 없음" : `${f > 0 ? "♯" : "♭"} ${M
 
 const KIND_LABEL = {
   relocated: "다른 줄로 옮김", octave: "옥타브 변경", filled: "빈 줄 채움",
-  harmonic: "하모닉스 자리 이동", harm_plain: "하모닉스 → 일반음", dropped: "음 삭제", failed: "배치 불가",
+  harmonic: "하모닉스 자리 이동", harm_plain: "하모닉스 → 일반음", dropped: "음 삭제", failed: "배치 불가", unsure: "확인할 곳",
 };
 
 function renderResult(job) {
   const keys = job.kind === "keys";
-  $("#dl-marked").hidden = keys; // 건반 악보는 모든 음이 똑같이 움직여서 표시할 것이 없다
-  $('.seg [data-which="marked"]').hidden = keys;
-  if (keys && state.which === "marked") selectView("result");
+  const image = !!job.notation.image, plain = keys && !(image && job.issues_total); // 건반 악보는 모든 음이 똑같이 움직여서 표시할 것이 없다
+  $("#dl-marked").hidden = plain;
+  $("#dl-marked").textContent = image ? "확인할 곳 표시본" : "변경 표시본";
+  $('.seg [data-which="marked"]').hidden = plain;
+  $('.seg [data-which="marked"]').textContent = image ? "확인할 곳" : "변경 표시";
+  if (plain && state.which === "marked") selectView("result");
   $("#result-card").hidden = false;
   $("#stale").hidden = true;
   const sign = job.semitones > 0 ? `+${job.semitones}` : String(job.semitones);
@@ -235,12 +241,12 @@ function renderResult(job) {
   if (job.capo) $("#result-title").textContent += ` · 카포 ${job.capo}프렛`;
   $("#result-sub").textContent = `${job.filename} · ${job.pages}페이지 · ${job.elapsed}초`;
   setDownload($("#dl-result"), job, false);
-  if (!keys) setDownload($("#dl-marked"), job, true);
+  if (!plain) setDownload($("#dl-marked"), job, true);
 
   const c = job.counts;
   const chips = keys ? [["코드", c.chords || 0], ["조표", `${sigText(job.notation.sig[0])} → ${sigText(job.notation.sig[1])}`]] : job.capo ? [["카포", `${job.capo}프렛`]] : [["숫자", c.frets || 0], ["코드", c.chords || 0]];
   if (job.notation.status === "done") chips.unshift(["음표", job.notation.notes]);
-  for (const k of ["relocated", "octave", "filled", "harmonic", "harm_plain", "dropped", "failed"]) {
+  for (const k of ["relocated", "octave", "filled", "harmonic", "harm_plain", "dropped", "failed", "unsure"]) {
     if (c[k]) chips.push([KIND_LABEL[k], c[k]]);
   }
   const box = $("#chips");
@@ -255,7 +261,7 @@ function renderResult(job) {
   }
 
   // 확인이 필요한 항목
-  const warns = job.issues.filter((i) => ["harm_plain", "failed", "dropped"].includes(i.kind));
+  const warns = job.issues.filter((i) => ["harm_plain", "failed", "dropped", "unsure"].includes(i.kind));
   const w = $("#warnings");
   w.innerHTML = "";
   const note = {
@@ -264,6 +270,9 @@ function renderResult(job) {
       + (job.counts.frets ? ` 카포 때문에 기타 끝 프렛을 넘는 음 ${job.counts.frets}개는 다른 자리로 옮겼습니다.` : ""),
   }[job.notation.status] || (job.notation.warnings ? `오선보에서 옮기지 못한 임시표(♯ ♭ ♮)가 ${job.notation.warnings}개 있습니다. 원본과 비교해 확인해 주세요.` : "");
   const missing = [];
+  if (image) missing.push("그림 악보를 눈으로 읽듯이 바꾼 결과라서 틀린 곳이 있을 수 있습니다. 쓰기 전에 원본과 한 번 비교해 주세요.");
+  if (image && job.notation.coarse) missing.push("원본 그림의 해상도가 낮습니다. 표시되지 않은 곳도 틀렸을 수 있으니 꼼꼼히 확인해 주세요. 더 선명한 파일이 있으면 그걸로 바꾸는 편이 좋습니다.");
+  if (image && job.notation.unread.length) missing.push(`오선을 찾지 못해 원본 그대로 둔 페이지: ${job.notation.unread.join(", ")}`);
   if (keys && job.notation.missed) missing.push(`옮기지 못하고 원래 자리에 남은 음표가 ${job.notation.missed}개 있습니다. 원본과 비교해 확인해 주세요.`);
   if (keys && job.notation.chords_lost) missing.push(`바꾸지 못한 코드가 ${job.notation.chords_lost}개 있을 수 있습니다. 원본과 비교해 확인해 주세요.`);
   for (const text of missing) {
@@ -281,7 +290,7 @@ function renderResult(job) {
   if (warns.length) {
     const div = document.createElement("div");
     div.className = "alert warn";
-    div.append(`확인이 필요한 곳 ${warns.length}개 — 변경 표시본에서 빨간색으로 보입니다.`);
+    div.append(`확인이 필요한 곳 ${warns.length}개 — ${image ? "‘확인할 곳’ 화면에서 빨간 동그라미로 보입니다. 이곳은 읽지 못해 바꾸지 않았을 수 있습니다." : "변경 표시본에서 빨간색으로 보입니다."}`);
     const ul = document.createElement("ul");
     ul.className = "warn-list";
     for (const i of warns.slice(0, 8)) {
@@ -308,7 +317,7 @@ function renderResult(job) {
   const list = $("#change-list");
   list.innerHTML = "";
   $("#change-summary").textContent = `옮긴 음 목록 (${job.issues_total}개)`;
-  $("#change-box").hidden = !job.issues_total;
+  $("#change-box").hidden = image || !job.issues_total;
   for (const i of job.issues) {
     const li = document.createElement("li");
     li.className = "k-" + i.kind;
@@ -350,7 +359,7 @@ async function showPage() {
   $("#page-label").textContent = `${state.page} / ${job.pages}`;
   $("#prev").disabled = state.page <= 1;
   $("#next").disabled = state.page >= job.pages;
-  $("#legend").hidden = state.which !== "marked";
+  $("#legend").hidden = state.which !== "marked" || !!job.notation.image;
   const img = $("#page-img"), turn = ++shown;
   try {
     const url = await backend.preview(job.job_id, state.which, state.page);

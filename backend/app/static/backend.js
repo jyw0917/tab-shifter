@@ -41,17 +41,18 @@ function startWorker() {
     if (data.ready === false) return fail();
     if (data.ready) { browserBackend.ready = true; return; }
     const p = waiting.get(data.id);
+    if (data.progress !== undefined) { if (p && p.progress) p.progress(data.progress); return; }
     waiting.delete(data.id);
     if (p) data.ok ? p.resolve(data.value) : p.reject(new Error(data.value));
   };
 }
 const SCRIPT_URL = document.currentScript.src;
 
-function ask(op, args, data) {
+function ask(op, args, data, progress) {
   startWorker();
   return new Promise((resolve, reject) => {
     const id = ++nextId;
-    waiting.set(id, { resolve, reject });
+    waiting.set(id, { resolve, reject, progress });
     worker.postMessage({ id, op, args, data }, data ? [data.buffer] : []);
   });
 }
@@ -60,7 +61,7 @@ const browserBackend = {
   ready: false,
   start: startWorker,
   analyze: async (file) => JSON.parse(await ask("analyze", { filename: file.name }, new Uint8Array(await file.arrayBuffer()))),
-  transpose: async (req) => JSON.parse(await ask("transpose", req)),
+  transpose: async (req, progress) => JSON.parse(await ask("transpose", req, undefined, progress)),
   preview: async (job, which, page) => URL.createObjectURL(new Blob([await ask("preview", { job_id: job, which, page })], { type: "image/png" })),
   async file(job, marked) {
     const name = JSON.parse(await ask("name", { job_id: job, marked }));

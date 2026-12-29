@@ -12,13 +12,17 @@ from pathlib import Path
 
 import fitz
 
-from .engine import Unsupported, analyze, process, transpose_notation
+from .engine import Unsupported, analyze, look_images, process, transpose_images, transpose_notation
+from .engine.notation import choose_interval
+from .engine.transpose import signature_key
 
 MAX_MB = int(os.environ.get("MAX_FILE_MB", "20"))
 MAX_PAGES = int(os.environ.get("MAX_PAGES", "30"))
 KIND_NAMES = dict(tab="기타 타브", bass="베이스 타브", keys="건반 오선지")
 FRETS = dict(tab=(22, 21, 24), bass=(20, 21, 22, 24))  # 맨 앞이 기본값
 NOT_FINALE = "이 악보의 음표는 아직 읽을 수 없습니다. 건반 악보는 Finale로 만든 PDF의 높은음·낮은음자리표만 지원합니다."
+COARSE = 11.5  # 오선 한 칸이 이보다 적은 점이면(약 170dpi 아래) 틀린 곳이 늘어난다. 8점 아래면 읽지 않는다
+BLURRY = "그림이 흐리거나 기울어져 있어서 음표를 믿을 만큼 읽지 못했습니다. 더 선명한 악보 파일로 시도해 주세요."
 log = logging.getLogger("uvicorn.error")
 
 
@@ -55,6 +59,9 @@ def analyze_upload(data: bytes, filename, storage: Path):
     (d / "original.pdf").write_bytes(data)
     try:
         info = analyze(str(d / "original.pdf"))
+        info["image"] = None
+        if not info["note_staves"] and not info["tab_staves"]:
+            add_image_info(info, str(d / "original.pdf"))
     except Exception:
         shutil.rmtree(d, ignore_errors=True)
         raise ScoreError(422, "악보를 분석하지 못했습니다.")
@@ -64,12 +71,36 @@ def analyze_upload(data: bytes, filename, storage: Path):
     return dict(upload_id=upload_id, filename=name, reasons={k: refuse(info, k) for k in KIND_NAMES}, **info)
 
 
+def add_image_info(info: dict, path: str):
+    """글자 대신 그림으로 된 악보인지 본다. info["image"]: None(아님) / "keys"(옮길 수 있음) / "tab"(그림 타브) / "blurry"(너무 흐림)"""
+    look = look_images(path)
+    if look is None:
+        return
+    info["image"] = "tab" if look["tabs"] else "blurry" if look["dots"] < 8 and not look["bold"] else "keys"
+    if info["image"] == "keys":
+        info["coarse"] = look["dots"] < COARSE or look["tilt"] > 1
+        info["supported"] = dict(tab=False, bass=False, keys=True)
+        info.update(image_keys(look["sig"]))
+
+
+def image_keys(sig: int, order=()):
+    """조표로 정한 원키와 바뀔 키. order는 읽은 코드 차례: 첫·끝 코드가 모두 나란한 단조면 단조로 본다."""
+    minor = bool(order) and all(c.split("/")[0].startswith(signature_key(sig, True)) and "maj" not in c for c in (order[0], order[-1]))
+    return dict(key=signature_key(sig, minor), targets={n: signature_key(sig + choose_interval(sig, n)[1], minor) for n in range(-6, 7) if n})
+
+
 def refuse(info: dict, kind: str):
     """이 악보를 그 종류로 변환할 수 없는 이유. 변환할 수 있으면 None."""
     if info["supported"][kind]:
         return None
+    if info.get("image") == "keys":
+        return "그림으로 된 오선지 악보입니다. 악보 종류를 ‘건반 오선지’로 바꿔 주세요."
+    if info.get("image") == "tab":
+        return "그림으로 된 타브 악보는 아직 바꿀 수 없습니다. 악보 프로그램에서 내보낸 타브 PDF로 시도해 주세요."
+    if info.get("image") == "blurry":
+        return BLURRY
     if not info["has_text"]:
-        return "글자 정보가 없는 PDF입니다(스캔·사진 악보). 지금은 악보 프로그램에서 내보낸 PDF만 지원합니다."
+        return "악보를 읽지 못했습니다. 스캔·사진 악보라면 오선이 반듯하고 선명해야 합니다."
     other = next((k for k in KIND_NAMES if info["supported"][k]), None)
     if other:
         what = dict(tab="6줄 기타 타브 악보", bass="4줄 베이스 타브 악보", keys="타브가 없는 오선지 악보")[other]
@@ -140,7 +171,23 @@ def convert_keys(d: Path, semitones: int, analysis: dict):
     return mid, note, dict(plan=r["plan"], plans=r["plans"])
 
 
-def convert(req, src: Path, storage: Path):
+def convert_images(d: Path, semitones: int, progress=None):
+    """그림 악보를 옮겨 result.pdf와 (확인할 곳이 있으면) marked.pdf를 만든다. → (결과, 오선보 상태)"""
+    try:
+        r = transpose_images(str(d / "original.pdf"), str(d / "result.pdf"), semitones, marked=str(d / "marked.pdf"), progress=progress)
+    except Unsupported as e:
+        log.info("그림 악보 변환 안 함: %s", e)
+        raise ScoreError(422, "이 그림 악보는 바꿀 수 없습니다. 높은음·낮은음자리표만 있는 악보를 지원합니다.")
+    if not r["notes"] or len(r["issues"]) > max(10, .1 * r["notes"]):
+        raise ScoreError(422, BLURRY)
+    issues = [dict(page=q["page"], kind="unsure", text=q["text"]) for q in r["issues"]]
+    key = image_keys(r["sig"][0], r["order"])
+    result = dict(counts=dict(chords=r["chords"], unsure=len(issues)), chords=r["names"], issues=issues, capo=None,
+                  key=dict(original=key["key"], target=key["targets"][semitones]))
+    return result, dict(status="done", image=True, notes=r["notes"], warnings=0, missed=0, sig=r["sig"], chords_lost=0, unread=r["pages"])
+
+
+def convert(req, src: Path, storage: Path, progress=None):
     meta = read_meta(src)
     job_id = uuid.uuid4().hex
     d = storage / job_id
@@ -148,20 +195,24 @@ def convert(req, src: Path, storage: Path):
     shutil.copy(src / "original.pdf", d / "original.pdf")
     try:
         t0 = time.time()
-        src_pdf = d / "original.pdf"
-        if req.kind == "keys":
+        src_pdf, image = d / "original.pdf", meta["analysis"].get("image")
+        if image:
+            result, notation = convert_images(d, req.semitones, progress)
+            notation["coarse"] = meta["analysis"]["coarse"]
+        elif req.kind == "keys":
             src_pdf, notation, spelling = convert_keys(d, req.semitones, meta["analysis"])
         elif req.capo:  # 악보는 그대로, 카포만 끼운다
             notation, spelling = dict(status="capo"), dict(capo=req.semitones)
         else:
             src_pdf, notation, spelling = convert_notation(d, req.semitones, meta["analysis"])
-        frets = {k: v[0] for k, v in FRETS.items()}
-        if req.max_fret and req.kind in frets:
-            frets[req.kind] = req.max_fret
-        opts = dict(max_fret=frets["tab"], bass_fret=frets["bass"], **spelling)
-        result = process(str(src_pdf), req.semitones, str(d / "result.pdf"), marked=str(d / "marked.pdf"), **opts)
-        if meta["analysis"].get("targets"):
-            result["key"] = dict(original=meta["analysis"]["key"], target=meta["analysis"]["targets"][str(req.semitones)])
+        if not image:
+            frets = {k: v[0] for k, v in FRETS.items()}
+            if req.max_fret and req.kind in frets:
+                frets[req.kind] = req.max_fret
+            opts = dict(max_fret=frets["tab"], bass_fret=frets["bass"], **spelling)
+            result = process(str(src_pdf), req.semitones, str(d / "result.pdf"), marked=str(d / "marked.pdf"), **opts)
+            if meta["analysis"].get("targets"):
+                result["key"] = dict(original=meta["analysis"]["key"], target=meta["analysis"]["targets"][str(req.semitones)])
         elapsed = round(time.time() - t0, 2)
     except ScoreError:
         shutil.rmtree(d, ignore_errors=True)

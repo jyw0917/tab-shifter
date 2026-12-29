@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TabShift — 악보 키 변환</title>
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
   <header class="top">
@@ -47,7 +47,7 @@
           <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 17v-6"/><path d="m9 13 3-3 3 3"/></svg>
         </div>
         <div class="dz-main">PDF를 여기로 끌어다 놓거나 <u>클릭해서 고르세요</u></div>
-        <div class="dz-hint">최대 20MB · 30페이지 · 악보 프로그램에서 내보낸 PDF</div>
+        <div class="dz-hint">최대 20MB · 30페이지 · 악보 프로그램에서 내보낸 PDF<br>건반 오선지는 선명한 그림 악보도 됩니다</div>
       </label>
       <div id="file-info" class="file-info" hidden></div>
       <div id="upload-error" class="alert error" hidden></div>
@@ -136,11 +136,11 @@
     <footer class="notes">
       <p data-browser hidden>악보는 <b>이 기기 안에서만 처리</b>되고 어디로도 전송되지 않습니다. 이용 권한이 있는 악보만 변환해 주세요.</p>
       <p data-server>올린 파일과 결과는 <b>1시간 후 자동으로 삭제</b>되며 다른 사람에게 공유되지 않습니다. 이용 권한이 있는 악보만 올려 주세요.</p>
-      <p>오선보 변환은 <b>Finale</b>(악보바다 등)나 <b>Guitar Pro</b>로 만든 악보의 높은음·낮은음자리표만 지원합니다. 타브 악보는 오선보를 못 바꾸면 타브와 코드만 바꾸고 결과에 안내가 나옵니다.</p>
+      <p>오선보 변환은 <b>Finale</b>(악보바다 등)나 <b>Guitar Pro</b>로 만든 악보의 높은음·낮은음자리표만 지원합니다. 건반 오선지는 그림으로만 된 PDF도 반듯하고 선명하면 읽어서 바꾸지만, 틀린 곳이 있을 수 있으니 원본과 비교해 주세요. 타브 악보는 오선보를 못 바꾸면 타브와 코드만 바꾸고 결과에 안내가 나옵니다.</p>
       <p><a href="https://github.com/jyw0917/tab-shifter" target="_blank" rel="noopener">소스 코드</a> (AGPL-3.0) · PDF 처리: <a href="https://github.com/pymupdf/PyMuPDF" target="_blank" rel="noopener">PyMuPDF</a></p>
     </footer>
   </main>
-  <script src="backend.js?v=9"></script>
-  <script src="app.js?v=9"></script>
+  <script src="backend.js?v=10"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>
