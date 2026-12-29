@@ -26,8 +26,8 @@ kinds.forEach((r) => r.addEventListener("change", () => setKind(r.value)));
 
 const KIND_NAME = { tab: "기타 타브", bass: "베이스 타브", keys: "건반 오선지" };
 const NECK = {
-  tab: { label: "내 기타 프렛 수", tuning: "EADGBE", frets: [21, 22, 24], base: 22 },
-  bass: { label: "내 베이스 프렛 수", tuning: "EADG", frets: [20, 21, 22, 24], base: 20 },
+  tab: { label: "내 기타 프렛 수", tuning: "표준(EADGBE), 드롭 D (악보를 보고 자동으로 알아봅니다)", frets: [21, 22, 24], base: 22 },
+  bass: { label: "내 베이스 프렛 수", tuning: "표준(EADG)", frets: [20, 21, 22, 24], base: 20 },
 };
 
 function setKind(kind) {
