@@ -26,3 +26,6 @@ samples/
 Thumbs.db
 .vscode/
 .idea/
+
+# GitHub Pages 빌드 결과
+dist/

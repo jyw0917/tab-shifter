@@ -14,7 +14,7 @@ os.environ["RATE_PER_MIN"] = "1000"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import main  # noqa: E402
+from app import main, service  # noqa: E402
 from app.main import app  # noqa: E402
 
 client = TestClient(app)
@@ -61,7 +61,7 @@ def test_analyze_detects_tab_and_key():
 
 def test_pdf_work_runs_one_at_a_time(monkeypatch):
     up = upload(make_tab_pdf(E5 + RIFF)).json()
-    busy, most, real = [], [], main.process
+    busy, most, real = [], [], service.process
 
     def slow(*a, **k):
         busy.append(1)
@@ -72,7 +72,7 @@ def test_pdf_work_runs_one_at_a_time(monkeypatch):
         finally:
             busy.pop()
 
-    monkeypatch.setattr(main, "process", slow)
+    monkeypatch.setattr(service, "process", slow)
     codes = []
     go = lambda n: codes.append(client.post("/api/transpose", json=dict(upload_id=up["upload_id"], semitones=n)).status_code)
     ts = [threading.Thread(target=go, args=(n,)) for n in (-3, -2, -1, 1, 2)]

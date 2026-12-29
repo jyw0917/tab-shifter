@@ -43,6 +43,7 @@ function setKind(kind) {
   kinds.forEach((r) => { r.checked = r.value === kind; });
   $("#upload-card").setAttribute("aria-disabled", "false");
   input.disabled = false;
+  backend.start(); // 악보를 고르는 동안 미리 준비한다
   $("#guitar-options").hidden = kind === "keys";
   resetResult();
   showReason();
@@ -82,10 +83,6 @@ input.addEventListener("change", () => { if (input.files[0]) upload(input.files[
 
 function showError(el, msg) { el.textContent = msg; el.hidden = !msg; }
 
-async function apiError(res) {
-  try { const j = await res.json(); return j.detail || "알 수 없는 오류"; } catch { return `서버 오류 (${res.status})`; }
-}
-
 async function upload(file) {
   showError($("#upload-error"), "");
   if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
@@ -97,16 +94,12 @@ async function upload(file) {
     return;
   }
   dz.classList.add("busy");
-  $(".dz-main").textContent = "분석하는 중…";
+  $(".dz-main").textContent = inBrowser && !backend.ready ? "변환 도구를 준비하는 중… (처음 한 번만, 조금 걸립니다)" : "분석하는 중…";
   resetResult();
   state.upload = null;
   updateOptions();
   try {
-    const fd = new FormData();
-    fd.append("file", file);
-    const res = await fetch("/api/analyze", { method: "POST", body: fd });
-    if (!res.ok) throw new Error(await apiError(res));
-    const info = await res.json();
+    const info = await backend.analyze(file);
     renderFileInfo(info);
     state.upload = info;
     showReason();
@@ -186,30 +179,39 @@ $("#convert").addEventListener("click", convert);
 async function convert() {
   const st = $("#convert-status");
   st.hidden = false;
-  st.innerHTML = '<span class="spinner"></span> 악보를 바꾸는 중… <span class="muted">(다른 사람이 변환 중이면 조금 더 걸립니다)</span>';
+  st.innerHTML = '<span class="spinner"></span> 악보를 바꾸는 중… <span class="muted">' + (inBrowser ? "(휴대폰에서는 조금 더 걸립니다)" : "(다른 사람이 변환 중이면 조금 더 걸립니다)") + "</span>";
   const key = settingsKey(), kind = state.kind, uploadId = state.upload.upload_id;
+  const changed = () => kind !== state.kind || !state.upload || uploadId !== state.upload.upload_id; // 그 사이 종류나 악보를 바꿨다
   state.converting = true;
   updateOptions();
   try {
-    const res = await fetch("/api/transpose", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ upload_id: uploadId, kind, semitones: state.semi, max_fret: kind === "keys" ? null : +$("#max-fret").value, capo: useCapo() }),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
-    const job = await res.json();
-    if (kind !== state.kind || !state.upload || uploadId !== state.upload.upload_id) { st.hidden = true; return; } // 그 사이 종류나 악보를 바꿨다
+    const job = await backend.transpose({ upload_id: uploadId, kind, semitones: state.semi, max_fret: kind === "keys" ? null : +$("#max-fret").value, capo: useCapo() });
+    if (changed()) { st.hidden = true; return; }
     state.job = job;
     state.converted = key;
     state.page = 1;
     st.hidden = true;
     renderResult(job);
   } catch (err) {
-    st.textContent = "⚠ " + (err.message || "변환에 실패했습니다.");
+    if (changed()) st.hidden = true;
+    else st.textContent = "⚠ " + (err.message || "변환에 실패했습니다.");
   } finally {
     state.converting = false;
     updateOptions();
   }
+}
+
+async function setDownload(a, job, marked) {
+  a.removeAttribute("href");
+  if (a.dataset.blob) URL.revokeObjectURL(a.dataset.blob);
+  delete a.dataset.blob;
+  try {
+    const f = await backend.file(job.job_id, marked);
+    if (job !== state.job) return;
+    a.href = f.url;
+    a.download = f.name;
+    if (f.url.startsWith("blob:")) a.dataset.blob = f.url;
+  } catch (err) { console.error(err); }
 }
 
 const sigText = (f) => f === 0 ? "조표 없음" : `${f > 0 ? "♯" : "♭"} ${Math.abs(f)}개`;
@@ -232,8 +234,8 @@ function renderResult(job) {
     : `${sign}키 변환 완료`;
   if (job.capo) $("#result-title").textContent += ` · 카포 ${job.capo}프렛`;
   $("#result-sub").textContent = `${job.filename} · ${job.pages}페이지 · ${job.elapsed}초`;
-  $("#dl-result").href = `/api/jobs/${job.job_id}/download`;
-  $("#dl-marked").href = `/api/jobs/${job.job_id}/download?marked=1`;
+  setDownload($("#dl-result"), job, false);
+  if (!keys) setDownload($("#dl-marked"), job, true);
 
   const c = job.counts;
   const chips = keys ? [["코드", c.chords || 0], ["조표", `${sigText(job.notation.sig[0])} → ${sigText(job.notation.sig[1])}`]] : job.capo ? [["카포", `${job.capo}프렛`]] : [["숫자", c.frets || 0], ["코드", c.chords || 0]];
@@ -340,7 +342,8 @@ function selectView(which) {
 $("#prev").addEventListener("click", () => { state.page--; showPage(); });
 $("#next").addEventListener("click", () => { state.page++; showPage(); });
 
-function showPage() {
+let shown = 0;
+async function showPage() {
   const job = state.job;
   if (!job) return;
   state.page = Math.max(1, Math.min(job.pages, state.page));
@@ -348,7 +351,21 @@ function showPage() {
   $("#prev").disabled = state.page <= 1;
   $("#next").disabled = state.page >= job.pages;
   $("#legend").hidden = state.which !== "marked";
-  $("#page-img").src = `/api/preview/${job.job_id}/${state.which}/${state.page}`;
+  const img = $("#page-img"), turn = ++shown;
+  try {
+    const url = await backend.preview(job.job_id, state.which, state.page);
+    if (turn !== shown) { if (url.startsWith("blob:")) URL.revokeObjectURL(url); return; } // 그 사이 다른 쪽을 눌렀다
+    if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+    img.src = url;
+  } catch (err) { console.error(err); }
+}
+
+// ---------------------------------------------------------------- 배포판(브라우저 변환) 안내
+if (inBrowser) {
+  document.querySelectorAll("[data-server]").forEach((e) => { e.hidden = true; });
+  document.querySelectorAll("[data-browser]").forEach((e) => { e.hidden = false; });
+  // 카카오톡 같은 앱 안의 브라우저는 PDF 저장이 막혀 있는 경우가 많다
+  $("#in-app").hidden = !/KAKAOTALK|Instagram|FBAN|FBAV|NAVER\(|\bLine\//i.test(navigator.userAgent);
 }
 
 updateOptions();

@@ -1,5 +1,7 @@
 # TabShift — 악보 키 변환
 
+**바로 쓰기: https://jyw0917.github.io/tab-shifter/** — 악보는 쓰는 사람의 브라우저 안에서만 처리되고 어디로도 전송되지 않는다.
+
 악보 종류(기타 타브 / 베이스 타브 / 건반 오선지)를 고르고 PDF를 올린 뒤 키를 정하면, 조를 옮긴 새 PDF를 만들어 준다.
 
 - **기타 타브**: 타브 숫자, 코드, 오선보 음표를 함께 바꾼다.
@@ -15,14 +17,17 @@
 ```
 backend/
   app/
-    main.py            FastAPI: API + 화면(static/) 제공
+    service.py         분석·변환 절차 (서버와 브라우저가 함께 쓴다)
+    main.py            FastAPI: API + 화면(static/) 제공 (로컬 개발·Docker용)
+    browser.py         브라우저 안(Pyodide)에서 도는 창구 (GitHub Pages용)
     engine/
       transpose.py     PDF 인식(타브 보표·숫자·코드·하모닉스) → 변환 → PDF 재작성
       notation.py      오선보 조옮김 (Finale/Maestro, Guitar Pro/Bravura PDF). 실패하면 기타 타브는 타브·코드만 변환, 건반은 안내 후 중단
       relocate.py      재배치 규칙 (PDF와 무관한 순수 로직)
-    static/            화면 (index.html, app.js, style.css)
+    static/            화면 (index.html, app.js, style.css, backend.js, worker.js)
   tests/               pytest (엔진 단위 테스트 + API 통합 테스트)
   Dockerfile
+build_pages.py         GitHub Pages용 정적 사이트(dist/) 만들기
 poc/                   Phase 0 PoC 스크립트 (CLI)
 samples/               테스트용 악보 PDF (저작권 때문에 저장소에 올리지 않음)
 ```
@@ -59,7 +64,18 @@ cd backend; ..\.venv\Scripts\python -m pytest -q
 | `MAX_WAITING` | `15` | 변환 차례를 기다릴 수 있는 최대 요청 수 (넘으면 503) |
 | `PORT` | `8000` | (Docker) 서버 포트 |
 
-## 배포 (Docker)
+## 배포 (GitHub Pages)
+
+`main`에 푸시하면 `.github/workflows/pages.yml`이 테스트를 돌리고, 통과하면 사이트를 새로 올린다. 서버는 없다. 화면이 Pyodide(브라우저용 파이썬)와 PyMuPDF를 jsDelivr에서 내려받아 같은 엔진을 돌린다.
+
+푸시하기 전에 로컬에서 확인하려면:
+
+```powershell
+.venv\Scripts\python build_pages.py
+.venv\Scripts\python -m http.server 8001 -d dist
+```
+
+## 다른 배포 방법 (Docker)
 
 ```powershell
 docker build -t tabshift backend
@@ -68,4 +84,6 @@ docker run -p 8000:8000 tabshift
 
 Render는 저장소 맨 위의 `render.yaml`을 읽어 그대로 만든다(Blueprint). Fly.io, Railway 등에는 `backend/` 폴더를 Docker 서비스로 올리면 된다(서버 하나가 화면과 API를 함께 제공).
 
-> ⚠ PyMuPDF는 AGPL 라이선스다. 서비스를 공개하면 이 저장소의 소스도 공개해야 한다(또는 상용 라이선스). PRD 미결정 사항 #4 참고.
+## 라이선스
+
+[AGPL-3.0](LICENSE). PDF 처리에 쓰는 PyMuPDF가 AGPL이라서 이 저장소도 같은 라이선스로 공개한다.
