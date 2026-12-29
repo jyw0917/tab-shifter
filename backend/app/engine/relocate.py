@@ -19,6 +19,9 @@ from itertools import combinations, product
 
 STANDARD = (64, 59, 55, 50, 45, 40)  # 1번줄(e) ~ 6번줄(E)의 개방현 MIDI 음높이
 
+BASS = (43, 38, 33, 28)  # 4현 베이스 1번줄(G) ~ 4번줄(E)
+TUNINGS = {6: STANDARD, 4: BASS}  # 타브 줄 수 → 튜닝
+
 # 비용 가중치 (Phase 6 기타리스트 검수 때 조정)
 W_HAND = 1.0       # 손 위치와 프렛 거리
 W_OPEN = 1.0       # 개방현 사용 비용 (손 위치와 무관하게 치기 쉬움)

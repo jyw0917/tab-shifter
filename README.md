@@ -1,6 +1,11 @@
-# TabShift — 타브 악보 키 변환
+# TabShift — 악보 키 변환
 
-일렉기타 타브 악보 PDF를 올리고 키를 고르면, 타브 숫자와 코드 이름을 바꾼 새 PDF를 만들어 준다.
+악보 종류(기타 타브 / 베이스 타브 / 건반 오선지)를 고르고 PDF를 올린 뒤 키를 정하면, 조를 옮긴 새 PDF를 만들어 준다.
+
+- **기타 타브**: 타브 숫자, 코드, 오선보 음표를 함께 바꾼다.
+- **베이스 타브**: 4줄 타브(EADG)의 숫자, 코드, 오선보 음표를 함께 바꾼다. 5줄 베이스는 지원하지 않는다. Guitar Pro에서 내보낸 악보(Bravura 글꼴)도 읽는다.
+- **건반 오선지**: 타브가 없는 악보의 음표(높은음·낮은음자리표), 조표, 임시표, 코드를 바꾼다.
+
 개방현처럼 그대로 내릴 수 없는 음은 앞뒤 운지에 맞춰 다른 줄·옥타브로 옮기고, 내추럴 하모닉스는 같은 소리의 하모닉스 자리로 옮긴다.
 
 - 기획: [docs/PRD.md](docs/PRD.md) · 작업계획: [docs/WORK_PLAN.md](docs/WORK_PLAN.md) · PDF 구조 분석: [docs/pdf-structure-notes.md](docs/pdf-structure-notes.md)
@@ -13,7 +18,7 @@ backend/
     main.py            FastAPI: API + 화면(static/) 제공
     engine/
       transpose.py     PDF 인식(타브 보표·숫자·코드·하모닉스) → 변환 → PDF 재작성
-      notation.py      오선보 조옮김 (Finale/Maestro PDF). 실패하면 타브·코드만 변환
+      notation.py      오선보 조옮김 (Finale/Maestro, Guitar Pro/Bravura PDF). 실패하면 기타 타브는 타브·코드만 변환, 건반은 안내 후 중단
       relocate.py      재배치 규칙 (PDF와 무관한 순수 로직)
     static/            화면 (index.html, app.js, style.css)
   tests/               pytest (엔진 단위 테스트 + API 통합 테스트)
@@ -24,8 +29,10 @@ samples/               테스트용 악보 PDF (저작권 때문에 저장소에
 
 ## 로컬 실행
 
+Python 3.12가 필요하다(배포 환경과 같은 버전).
+
 ```powershell
-python -m venv .venv
+py -3.12 -m venv .venv
 .venv\Scripts\python -m pip install -r backend\requirements-dev.txt
 npm run dev
 ```
@@ -59,6 +66,6 @@ docker build -t tabshift backend
 docker run -p 8000:8000 tabshift
 ```
 
-Render, Fly.io, Railway 등에 `backend/` 폴더를 Docker 서비스로 올리면 된다(서버 하나가 화면과 API를 함께 제공).
+Render는 저장소 맨 위의 `render.yaml`을 읽어 그대로 만든다(Blueprint). Fly.io, Railway 등에는 `backend/` 폴더를 Docker 서비스로 올리면 된다(서버 하나가 화면과 API를 함께 제공).
 
 > ⚠ PyMuPDF는 AGPL 라이선스다. 서비스를 공개하면 이 저장소의 소스도 공개해야 한다(또는 상용 라이선스). PRD 미결정 사항 #4 참고.

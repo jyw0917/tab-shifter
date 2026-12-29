@@ -1,4 +1,4 @@
-"""오선보 조옮김 (Finale/Maestro PDF, 높은음자리표). 페이지 그리기 명령의 좌표를 직접 고친다.
+"""오선보 조옮김 (Finale/Maestro PDF, 높은음·낮은음자리표). 페이지 그리기 명령의 좌표를 직접 고친다.
 
 핵심: 곡 전체를 같은 음정(반음 n, 음이름 L칸)으로 옮기면
   - 모든 음표 머리는 똑같이 L칸 움직이고
@@ -12,7 +12,7 @@ from collections import Counter, defaultdict
 
 import fitz
 
-from .transpose import find_chords, find_staves, page_chars
+from .transpose import SMUFL, find_chords, find_staves, find_tabs, page_chars
 
 
 class Unsupported(Exception):
@@ -27,6 +27,8 @@ RESTS = set("ÓŒ‰≈∑®")
 FLAGS = set("JjKkRr")
 ACC = {"#": 1, "b": -1, "n": 0, "∫": -2, "‹": 2}
 SIG = {1: [8, 5, 9, 6, 3, 7, 4], -1: [4, 7, 3, 6, 2, 5, 1]}  # 높은음자리표 조표 자리 (맨 아랫줄=0)
+CLEF = {"&": (0, 2), "V": (0, 2), "?": (-2, 4)}  # 음자리표 → (조표 자리 차이, 맨 아랫줄 음이름 C=0)
+ARTIC = set(">^v-")  # 악센트·마르카토·테누토
 SHARP_ORDER = [3, 0, 4, 1, 5, 2, 6]  # F C G D A E B (C=0)
 
 TOK = re.compile(rb"\s+|%[^\r\n]*|<<|>>|<[0-9A-Fa-f\s]*>|/[^\s()<>\[\]{}/%]*|[\[\]]|[+-]?(?:\d+\.?\d*|\.\d+)(?![^\s()<>\[\]{}/%])|[^\s()<>\[\]{}/%]+")
@@ -161,8 +163,8 @@ def parse(page):
                 for j in range(0, len(raw), w):
                     c, sp = trace[len(glyphs)]
                     u = c[0]
-                    music = 0xF020 <= u <= 0xF0FF or "Maestro" in sp["font"]
-                    ch = MAC.get(u - 0xF000, chr(u - 0xF000)) if 0xF020 <= u <= 0xF0FF else chr(u)
+                    music = 0xE000 <= u <= 0xF0FF or "Maestro" in sp["font"]
+                    ch = MAC.get(u - 0xF000, chr(u - 0xF000)) if 0xF020 <= u <= 0xF0FF else SMUFL.get(u, chr(u))
                     glyphs.append(dict(op=i, arg=k, raw=raw[j:j + w], ch=ch, music=music, x=c[2][0], y=H - c[2][1],
                                        w=c[3][2] - c[3][0], size=sp["size"], m=mul(tm, ctm), fs=fs, tr=tr, dx=0, dy=0, hide=False))
         elif o in (b"m", b"l", b"c", b"v", b"y", b"h", b"re"):
@@ -245,6 +247,11 @@ def sig_alter(fifths, letter):
     return 1 if fifths > 0 and k < fifths else -1 if fifths < 0 and 6 - k < -fifths else 0
 
 
+def clef_at(st, x):
+    """x 자리에 걸린 음자리표. 단 중간에 바뀌면 그 뒤 음표부터 새 음자리표로 읽는다."""
+    return CLEF[([c["ch"] for c in st["clefs"] if c["x"] < x] or ["&"])[-1]]
+
+
 def choose_interval(fifths, n):
     """새 조표의 기호가 가장 적은 음이름 이동 칸수 L과 조표 변화량."""
     best = min((abs(fifths + 7 * n - 12 * L), abs(L * 12 - n * 7), L) for L in range(-5, 6))
@@ -260,7 +267,7 @@ def make_room(page, staves, glyphs, mus, subs, vert, stat):
     같은 단(system)의 오선보·타브·코드·가사가 함께 움직인다.
     """
     H = page.rect.height
-    allst = [(H - ys[-1], H - ys[0], x0, x1) for ys, x0, x1 in find_staves(page) if len(ys) in (5, 6) and x1 - x0 > 40]
+    allst = [(H - ys[-1], H - ys[0], x0, x1) for ys, x0, x1 in find_staves(page) if len(ys) in (4, 5, 6) and x1 - x0 > 40]
     systems = []  # 왼쪽 끝 세로선으로 이어진 보표 묶음
     for b, t, x0, x1 in sorted(allst, key=lambda a: -a[1]):
         link = systems and any(abs(v["x0"] - x0) < 2 and v["y1"] > systems[-1][0] + 1 and v["y0"] < t - 1 for v in vert)
@@ -314,7 +321,8 @@ def make_room(page, staves, glyphs, mus, subs, vert, stat):
                         return d0 + (d1 - d0) * (x - x0) / max(x1 - x0, 1e-6)
                 return 0
 
-            band = [g for g in glyphs if lo < g["y"] < hi and id(g) not in ids]
+            top = hi if i else t + 32  # 첫 단 위의 쪽 머리글(제목)은 건드리지 않는다
+            band = [g for g in glyphs if lo < g["y"] < top and id(g) not in ids]
             on = lambda g: any(y0 - 2 < g["y"] < y1 + 2 for y0, y1, _, _ in allst)
             done = []
             for g in sorted((g for g in band if not g["ch"].isspace()), key=lambda g: g["x"]):
@@ -343,7 +351,7 @@ def chord_glyphs(page, glyphs):
             for c in find_chords(page_chars(page), find_staves(page))]
 
 
-def lift_chords(page, staves, heads, stems, chords, glyphs, stat):
+def lift_chords(page, staves, heads, stems, chords, glyphs, stat, gap=1.5, curves=()):
     """음표가 위로 올라와 코드 글자와 부딪히면 그 단의 코드 줄을 윗단과의 빈틈 안에서 올린다."""
     H = page.rect.height
     bottoms = [H - ys[-1] for ys, x0, x1 in find_staves(page)]  # 도돌이 괄호선도 포함
@@ -362,11 +370,14 @@ def lift_chords(page, staves, heads, stems, chords, glyphs, stat):
             if not s["fixed"] and s["heads"][0]["st"] is st and s["dy"] > 0:
                 d = s["heads"][0]["dx"]
                 tops.append((s["x0"] + d - .5, s["x0"] + d + .5, s["y1"] + s["dy"]))
+        for c in curves:  # 음표와 함께 올라온 이음줄: 짧은 조각으로 나눠 그 자리의 높이를 본다
+            if c["dy"] > 0 and st["bot"] < c["y1"] < st["top"] + 30:
+                tops += [(x - 2, x + 2, y + c["dy"]) for x, y in c["pts"]]
         need = 0
         for _, y, gl in row:
             if gl:
                 a, b = min(g["x"] + g["dx"] for g in gl) - 1, max(g["x"] + g["dx"] + g["w"] for g in gl) + 1
-                need = max([need] + [t + 1.5 - y for x0, x1, t in tops if x0 < b and x1 > a])
+                need = max([need] + [t + gap - y for x0, x1, t in tops if x0 < b and x1 > a])
         if need > 0:
             y = max(q[1] for q in row)
             room = min([b - y - 9 for b in bottoms if b > y + 1] + [H - y - 12])
@@ -381,7 +392,7 @@ def lift_chords(page, staves, heads, stems, chords, glyphs, stat):
 
 
 # ---------------------------------------------------------------- 페이지 처리
-def convert_page(page, n, state):
+def convert_page(page, n, state, strict=False):
     ops, glyphs, subs = parse(page)
     H = page.rect.height
     staves = []
@@ -436,25 +447,29 @@ def convert_page(page, n, state):
     # 2) 조표와 임시표
     taken = set()
     for st in staves:
-        clefs = sorted((g for g in mus if g["ch"] in "&V" and st["bot"] - st["g"] < g["y"] < st["top"] + st["g"] and st["x0"] - 5 < g["x"] < st["x1"]),
-                       key=lambda g: g["x"])
+        inside = sorted((g for g in mus if st["bot"] - st["g"] < g["y"] < st["top"] + st["g"] and st["x0"] - 5 < g["x"] < st["x1"]), key=lambda g: g["x"])
+        clefs = st["clefs"] = [g for g in inside if g["ch"] in "&V" or g["ch"] == "?" and abs(pos(st, g["y"]) - 6) < .5]
+        full = [c for c in clefs if c["size"] > .9 * max(q["size"] for q in clefs)]  # 작은 것은 단 중간의 음자리표 바꿈
         st["sigs"] = []
-        if any(g["ch"] in "?B" and st["bot"] - 1 < g["y"] < st["top"] + 1 and 0 < g["x"] - st["x0"] < 6 * st["g"] for g in mus):
-            raise Unsupported("clef")  # 낮은음·가온음자리표
+        if any(g["ch"] in "?Bt" and g not in clefs and 0 < g["x"] - st["x0"] < 6 * st["g"] for g in inside):
+            raise Unsupported("clef")  # 가온음자리표 등
+        if strict and not (clefs and clefs[0]["x"] - st["x0"] < 6 * st["g"]) and any(h["st"] is st for h in heads):
+            raise Unsupported("음자리표를 찾지 못한 보표")
         accs = sorted((g for g in mus if g["ch"] in ACC and st["bot"] - 5 * st["g"] < g["y"] < st["top"] + 5 * st["g"]
                        and st["x0"] < g["x"] < st["x1"]), key=lambda g: g["x"])
         k = 0
         while k < len(accs):
             run = []
             sign = ACC[accs[k]["ch"]]
+            low = clef_at(st, accs[k]["x"])[0]
             while sign in SIG and k + len(run) < len(accs) and len(run) < 7:
                 a = accs[k + len(run)]
-                if ACC[a["ch"]] != sign or abs(pos(st, a["y"]) - SIG[sign][len(run)]) > .35 \
+                if ACC[a["ch"]] != sign or abs(pos(st, a["y"]) - SIG[sign][len(run)] - low) > .35 \
                         or run and a["x"] - run[-1]["x"] > 2.2 * st["g"]:
                     break
                 run.append(a)
             x = accs[k]["x"]
-            after_clef = any(0 < x - c["x"] < 7 * st["g"] for c in clefs)
+            after_clef = any(0 < x - c["x"] < 7 * st["g"] for c in full)
             if len(run) == 1 and after_clef and not any(2 < abs(c["y"] - st["bot"]) < 170 and abs(c["x"] - x) < 1 and c["ch"] == run[0]["ch"]
                                                         for c in mus if c is not run[0])                     and any(h["st"] is st and abs(h["y"] - run[0]["y"]) < .3 * st["g"] and 0 < h["x"] - x < 2.6 * st["g"] for h in heads):
                 run = []  # 첫 음에 붙은 임시표 (조표라면 위아래 보표에도 같은 자리에 있다)
@@ -464,15 +479,16 @@ def convert_page(page, n, state):
                 k += len(run)
             else:
                 k += 1
-        st["clefs"] = clefs
         if clefs and not st["sigs"]:
             st["sigs"].append(dict(x=clefs[0]["x"] + 3.1 * st["g"], f=0, run=[]))
         # 중간 조바꿈: 겹세로줄 바로 뒤의 (제자리표들) + 새 조표
         bars = sorted((s["x0"] + s["x1"]) / 2 for s in vert + [s for s in subs if not s["curve"] and .9 <= s["x1"] - s["x0"] < 4]
                       if s["y0"] < st["bot"] + 1 and s["y1"] > st["top"] - 1)
-        for b1, b2 in zip(bars, bars[1:]):
-            if not .8 < b2 - b1 < 5 or not st["sigs"] or b2 < st["sigs"][-1]["x"]:
+        for b1, b2, b3 in zip([-99] + bars, bars, bars[1:] + [1e9]):
+            double = .8 < b2 - b1 < 5
+            if .8 < b3 - b2 < 5 or not (double or strict) or not st["sigs"] or b2 < st["sigs"][-1]["x"]:
                 continue
+            low = clef_at(st, b2)[0]
             cl, last = [], b2
             for a in accs:
                 if id(a) not in taken and a["x"] > b2 and a["x"] - last < (4 if not cl else 2.2) * st["g"]:
@@ -481,18 +497,20 @@ def convert_page(page, n, state):
             prev = st["sigs"][-1]["f"]
             k = 0
             old = SIG[1 if prev > 0 else -1][:abs(prev)]
-            while k < len(cl) and cl[k]["ch"] == "n" and any(abs(pos(st, cl[k]["y"]) - q) < .35 for q in old):
+            while k < len(cl) and cl[k]["ch"] == "n" and any(abs(pos(st, cl[k]["y"]) - q - low) < .35 for q in old):
                 k += 1
             run = []
             for a in cl[k:]:
                 sg = ACC[cl[k]["ch"]]
-                if sg not in SIG or a["ch"] != cl[k]["ch"] or len(run) > 6 or abs(pos(st, a["y"]) - SIG[sg][len(run)]) > .35:
+                if sg not in SIG or a["ch"] != cl[k]["ch"] or len(run) > 6 or abs(pos(st, a["y"]) - SIG[sg][len(run)] - low) > .35:
                     break
                 run.append(a)
             whole = cl[:k] + run
             if not whole or any(h["st"] is st and abs(h["y"] - a["y"]) < .3 * st["g"] and 0 < h["x"] - a["x"] < 2.2 * st["g"]
                                 for h in heads for a in whole):
                 continue  # 첫 음에 붙은 보통 임시표
+            if not double and not all(any(st["g"] * 5 < abs(c["y"] - a["y"]) < 170 and abs(c["x"] - a["x"]) < 1 and c["ch"] == a["ch"] for c in mus) for a in whole):
+                continue  # 홑세로줄 뒤에서는 위아래 보표에 나란히 있어야 조바꿈으로 본다
             f = (ACC[run[0]["ch"]] * len(run)) if run else 0
             st["sigs"].append(dict(x=whole[0]["x"], f=f, run=run, cancel=cl[:k], prev=st["sigs"][-1], end=True))
             taken.update(id(a) for a in whole)
@@ -527,6 +545,7 @@ def convert_page(page, n, state):
     # 조표 다시 쓰기: 같은 종류면 앞에서부터 겹치는 만큼 그대로 쓴다
     for st in staves:
         for s in st["sigs"]:
+            low = clef_at(st, s["x"] + .1)[0]
             f = s["new"]
             sign = 1 if f > 0 else -1
             keep = min(abs(f), len(s["run"])) if f and s["f"] * f > 0 else 0
@@ -537,7 +556,7 @@ def convert_page(page, n, state):
                 if f == 0 and s["prev"]["new"]:
                     pf, x = s["prev"]["new"], s["x"]
                     for q in SIG[1 if pf > 0 else -1][:abs(pf)]:
-                        extra.append(draw_acc(0, x, st["bot"] + q * st["g"] / 2, st["g"])[0])
+                        extra.append(draw_acc(0, x, st["bot"] + (q + low) * st["g"] / 2, st["g"])[0])
                         x += .85 * st["g"]
             for a in s["run"][keep:]:
                 a["hide"] = True
@@ -552,7 +571,7 @@ def convert_page(page, n, state):
                     adv = max(.6 * st["g"], room / cnt)
                     stat["tight_sig"] += 1
                 for q in range(keep, abs(f)):
-                    extra.append(draw_acc(sign, x, st["bot"] + SIG[sign][q] * st["g"] / 2, st["g"])[0])
+                    extra.append(draw_acc(sign, x, st["bot"] + (SIG[sign][q] + low) * st["g"] / 2, st["g"])[0])
                     x += adv
             stat["sig"] += 1
     # 임시표: 오른쪽 같은 높이의 머리에 붙어 있다
@@ -565,7 +584,7 @@ def convert_page(page, n, state):
                 stat["lone_acc"] += 1
             continue
         h = min(c, key=lambda h: h["x"])
-        st, letter = h["st"], h["p"] + 2  # 맨 아랫줄 = E(2)
+        st, letter = h["st"], h["p"] + clef_at(h["st"], h["x"])[1]
         delta = ACC[a["ch"]] - sig_alter(h["sig"]["f"], letter)
         new = sig_alter(h["sig"]["new"], letter + h["sig"]["L"]) + delta
         stat["acc"] += 1
@@ -601,8 +620,10 @@ def convert_page(page, n, state):
         fixed = not hs and any(touch(s, dict(g, y=min(max(g["y"], s["y0"]), s["y1"]))) and s["y0"] - 8 < g["y"] < s["y1"] + 8 for g in slashes)
         if not hs and not fixed:
             continue
-        if hs and s["y1"] - s["y0"] > 60:
-            continue
+        if hs and s["y1"] - s["y0"] > 60:  # 세로줄이거나, 두 보표에 걸친 기둥
+            bar = any(abs(s["y0"] - st["bot"]) < 1 for st in staves) and any(abs(s["y1"] - st["top"]) < 1 for st in staves)
+            if not strict or bar or s["y1"] - s["y0"] > 130:
+                continue
         s.update(heads=hs, fixed=fixed, grp=len(stems))
         stems.append(s)
     root = list(range(len(stems)))
@@ -645,6 +666,43 @@ def convert_page(page, n, state):
             s["new"] = (a, b)
             stat["stretched"] += 1
 
+    # 잇단음표 숫자와 ⌐3¬ 괄호: 꼬리 위(아래)의 숫자는 꼬리와 함께, 괄호는 음표가 다가올 때만 양쪽을 함께 옮긴다
+    def hook(s):
+        P = s["pts"]
+        return len(P) == 3 and not s["curve"] and any(abs(a[1] - b[1]) < .2 and abs(a[0] - b[0]) > 2 and abs(c[0] - b[0]) < .2 and 1 < abs(c[1] - b[1]) < 9
+                                                      for a, b, c in (P, P[::-1]))
+
+    groups = defaultdict(list)
+    for s in stems:
+        if not s["fixed"] and s["dy"]:
+            groups[find(s["grp"])].append(s)
+    skip = {id(g) for _, gl in chords for g in gl}
+    tabs = [(H - ys[-1] - 4, H - ys[0] + 4) for ys, _, _ in find_tabs(find_staves(page))]
+    for d in glyphs:
+        if d["music"] or d["ch"] not in "3567" or id(d) in skip or any(a < d["y"] < b for a, b in tabs):
+            continue
+        cx, cy = d["x"] + d["w"] / 2, d["y"] + .33 * d["size"]
+        if any(g is not d and abs(g["y"] - d["y"]) < 1 and not g["ch"].isspace() and g["x"] < d["x"] + d["w"] + 1 and g["x"] + g["w"] > d["x"] - 1 for g in glyphs):
+            continue  # 여러 자리 숫자·글의 일부
+        arms = [s for s in subs if hook(s) and s["y0"] - 4 < cy < s["y1"] + 4 and min(abs(s["x1"] - d["x"]), abs(s["x0"] - d["x"] - d["w"])) < 8]
+        if arms:
+            x0, x1 = min(s["x0"] for s in arms), max(s["x1"] for s in arms)
+            near = [h for h in heads if x0 - 6 < h["x"] < x1 + 2 and abs(h["y"] - cy) < 45]
+            if near:
+                h = min(near, key=lambda h: abs(h["y"] - cy))
+                if (h["y"] < cy) == (h["dy"] > 0):
+                    for s in arms + [d]:
+                        s["dy"] = h["dy"]
+                    stat["tuplets"] += 1
+            continue
+        for grp in groups.values():
+            xs = [s["x0"] for s in grp]
+            tips = [s["y1"] if s["y1"] - max(h["y"] for h in s["heads"]) > min(h["y"] for h in s["heads"]) - s["y0"] else s["y0"] for s in grp]
+            if len(grp) > 1 and min(xs) - 1 < cx < max(xs) + 1 and min(tips) - 11 < cy < max(tips) + 11:
+                d["dy"] = grp[0]["dy"]
+                stat["tuplets"] += 1
+                break
+
     # 4) 점, 괄호, 이음줄, 미끄럼표
     marks = heads + slashes + [g for g in mus if g["ch"] in RESTS]
     for g in mus:
@@ -660,13 +718,17 @@ def convert_page(page, n, state):
                     g["dy"] = st["bot"] + (q + off) * st["g"] / 2 - (st["bot"] + round(pos(st, g["y"])) * st["g"] / 2)
             elif over:
                 g["dy"] = over[0]["dy"]
+        elif strict and g["ch"] in ARTIC:
+            near = [h for h in heads if abs(g["x"] + g["w"] / 2 - h["x"] - h["w"] / 2) < 3 and abs(h["y"] - g["y"]) < 3.5 * h["st"]["g"]]
+            if near:
+                g["dy"] = min(near, key=lambda h: abs(h["y"] - g["y"]))["dy"]
         elif g["ch"] in "()" or g["ch"] == "~" and abs(g["m"][1]) > 1e-3:
             near = [h for h in heads if abs(g["x"] - h["x"] - h["w"] / 2) < (9 if g["ch"] != "~" else 30) and abs(h["y"] - g["y"]) < (4 if g["ch"] != "~" else 20)]
             if near:
                 g["dy"] = near[0]["dy"]
     for s in subs:
         w, h = s["x1"] - s["x0"], s["y1"] - s["y0"]
-        slide = not s["curve"] and s["paint"] in (b"S", b"s") and w > 2 and h > 1 and w < 60 and h < 30
+        slide = not s["curve"] and s["paint"] in (b"S", b"s") and w > 2 and h > 1 and w < 60 and h < 30 and not hook(s)
         if not (s["curve"] and w > 2 and h < 40 or slide) or s["dy"] or s["hide"]:
             continue
         a, b = min(s["pts"]), max(s["pts"])
@@ -677,6 +739,10 @@ def convert_page(page, n, state):
                 s["dy"] = marks[near[0][1]]["dy"]
                 stat["curves"] += 1
                 break
+            tip = [q for q in stems if strict and not q["fixed"] and q["dy"] and abs(q["x0"] - e[0]) < 7 and min(abs(q["y0"] - e[1]), abs(q["y1"] - e[1])) < 9]
+            if tip:  # 기둥 끝·꼬리 위에 걸친 이음줄
+                s["dy"] = tip[0]["dy"]
+                break
 
     # 5) 새 덧줄
     for h in heads:
@@ -685,7 +751,7 @@ def convert_page(page, n, state):
         for k in (range(10, q + 1, 2) if q > 8 else range(-2, q - 1, -2)):
             y = st["bot"] + k * st["g"] / 2
             extra.append(num(.6) + " w " + num(h["x"] + h["dx"] - e, y) + " m " + num(h["x"] + h["dx"] + h["w"] + e, y) + " l S")
-    lift_chords(page, staves, heads, stems, chords, glyphs, stat)
+    lift_chords(page, staves, heads, stems, chords, glyphs, stat, 3.5 if strict else 1.5, [s for s in subs if s["curve"]] if strict else ())
     stat["heads"] += len(heads)
     write(page, ops, glyphs, subs, extra)
     return stat, heads
@@ -750,15 +816,17 @@ def write(page, ops, glyphs, subs, extra):
     page.set_contents(x)
 
 
-def transpose_notation(src, dst, n):
-    """오선보를 n반음 옮겨 dst에 저장. → None(오선보 없음) 또는 dict(notes, plan=(음이름 칸, ♭ 선호), plans=쪽별 [(보표 윗줄 y, [(조표 x, plan)])], warnings)"""
+def transpose_notation(src, dst, n, strict=False):
+    """오선보를 n반음 옮겨 dst에 저장. → None(오선보 없음) 또는 dict(notes, plan=(음이름 칸, ♭ 선호), plans=쪽별 [(보표 윗줄 y, [(조표 x, plan)])], warnings, missed, sig)
+
+    strict: 건반용. 오선보가 전부라서 음자리표를 못 찾은 보표가 있으면 짐작하지 않고 물러난다."""
     doc, state, stat, staves = fitz.open(src), {}, Counter(), 0
     for page in doc:
         five = sum(len(ys) == 5 and x1 - x0 > 40 for ys, x0, x1 in find_staves(page))
         if not five:
             continue
         staves += five
-        r = convert_page(page, n, state)
+        r = convert_page(page, n, state, strict)
         if r is None:
             raise Unsupported("조표·음자리표를 찾지 못함")
         stat += r[0]
@@ -768,4 +836,5 @@ def transpose_notation(src, dst, n):
         raise Unsupported("음표를 찾지 못함")
     doc.save(dst, garbage=3, deflate=True)
     return dict(notes=stat["heads"], plan=(state["L"] % 7, state["f"] + state["df"] < 0),
-                plans=state["plans"], warnings=stat["lone_acc"], stat=dict(stat))
+                plans=state["plans"], warnings=stat["lone_acc"], missed=stat["unassigned_head"],
+                sig=[state["f"], state["f"] + state["df"]], stat=dict(stat))

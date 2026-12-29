@@ -50,9 +50,8 @@ def run(pdf, **kw):
     return r.json()
 
 
-def test_status_without_notation_and_off():
+def test_status_without_notation():
     assert run(make_tab_pdf(E5 + RIFF))["notation"]["status"] == "none"
-    assert run(make_tab_pdf(E5 + RIFF), notation=False)["notation"]["status"] == "off"
 
 
 def test_unknown_notation_falls_back_to_tab_only():

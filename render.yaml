@@ -1,0 +1,10 @@
+# Render 배포 설정 (https://render.com → New → Blueprint → 이 저장소 선택)
+services:
+  - type: web
+    name: tabshift
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /api/health

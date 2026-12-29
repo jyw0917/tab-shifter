@@ -1,6 +1,6 @@
 """타브 악보 PDF 키 변환 엔진 (PoC poc/transpose_poc.py에서 옮김).
 
-- 타브 보표: 간격이 일정한 가로선 6개 묶음
+- 타브 보표: 간격이 일정한 가로선 6개(기타) 또는 4개(베이스) 묶음
 - 타브 숫자: 보표 안 숫자 글자를 글자 단위로 다시 묶음 (위아래 쌓인 숫자가 한 span에 합쳐지는 경우 대응)
 - 코드 이름: 보표 밖 A~G 글자에 가장 많이 쓰인 글꼴 + (악보 글꼴 #/b/괄호) + 접미사
 - 개방현/범위 밖 음: relocate.py 규칙으로 다른 줄·옥타브로 재배치, 내추럴 하모닉스는 하모닉스 자리로 이동
@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 
 import fitz
 
-from .relocate import relocate_staff, transpose_harmonic
+from .relocate import TUNINGS, relocate_staff, transpose_harmonic
 
 
 MAX_FRET = 24
@@ -22,16 +22,38 @@ PC.update({n: i for i, n in enumerate(NOTE_FLAT)})
 PC.update({"Cb": 11, "Fb": 4, "E#": 5, "B#": 0})
 
 
+# 표준 악보 글꼴(SMuFL: Guitar Pro의 Bravura 등) → 이 엔진이 쓰는 Maestro 글자
+SMUFL = {0xE050: "&", 0xE051: "&", 0xE052: "&", 0xE053: "&", 0xE054: "&", 0xE07A: "&", 0xE05C: "B",
+         0xE062: "?", 0xE063: "?", 0xE064: "?", 0xE065: "?", 0xE066: "?", 0xE07C: "?",
+         0xE0A0: "w", 0xE0A2: "w", 0xE0A3: "˙", 0xE0A4: "œ", 0xE0A7: "¿", 0xE0A8: "¿", 0xE0A9: "¿",
+         0xE0D9: "O", 0xE0DB: "O", 0xE0DD: "O", 0xE0F5: "(", 0xE0F6: ")",
+         0xE100: "Û", 0xE101: "Û", 0xE102: "Û", 0xE103: "Û", 0xE1E7: ".", 0xE4A2: ".", 0xE4A3: ".",
+         0xE260: "b", 0xE261: "n", 0xE262: "#", 0xE263: "‹", 0xE264: "∫",
+         0xE4A0: ">", 0xE4A1: ">", 0xE4A4: "-", 0xE4A5: "-", 0xE4AC: "^", 0xE4AD: "^",
+         0xE4E3: "∑", 0xE4E4: "Ó", 0xE4E5: "Œ", 0xE4E6: "‰", 0xE4E7: "≈", 0xE4E8: "®", 0xE4E9: "®"}
+SMUFL.update({c: "J" for c in range(0xE240, 0xE250)})  # 꼬리
+
+
 # ---------------------------------------------------------------- 구조 인식
+def drawings(page):
+    """쪽의 선·도형 목록. 읽는 데 오래 걸려서 한 번만 읽는다 (쪽을 고치기 전에만 쓴다)."""
+    if not hasattr(page, "_drawings"):
+        page._drawings = page.get_drawings()
+    return page._drawings
+
+
 def find_staves(page):
     """가로선 y좌표를 모아 일정 간격 묶음으로 나눈다. → [(ys, x0, x1)]"""
     lines = defaultdict(lambda: [1e9, -1e9])
-    for p in page.get_drawings():
+    short = defaultdict(list)
+    for p in drawings(page):
         for it in p["items"]:
             if it[0] == "l":
                 a, b = it[1], it[2]
+                y = round((a.y + b.y) / 2, 1)
+                if abs(a.y - b.y) < 0.3 and 1 < abs(a.x - b.x) <= 20:
+                    short[y].append((min(a.x, b.x), max(a.x, b.x)))
                 if abs(a.y - b.y) < 0.3 and abs(a.x - b.x) > 20:
-                    y = round((a.y + b.y) / 2, 1)
                     lines[y][0] = min(lines[y][0], a.x, b.x)
                     lines[y][1] = max(lines[y][1], a.x, b.x)
             elif it[0] == "re":  # 일부 PDF는 선을 얇은 사각형으로 그림
@@ -40,21 +62,37 @@ def find_staves(page):
                     y = round((r.y0 + r.y1) / 2, 1)
                     lines[y][0] = min(lines[y][0], r.x0)
                     lines[y][1] = max(lines[y][1], r.x1)
-    ys = sorted(lines)
-    groups, cur = [], []
-    for y in ys:
-        if cur and (len(cur) >= 2 and abs((y - cur[-1]) - (cur[-1] - cur[-2])) > 0.6 or y - cur[-1] > 8):
+    for y, span in lines.items():  # 숫자 자리마다 줄을 끊어 그리는 악보(Guitar Pro): 줄 끝의 짧은 토막까지 잇는다
+        for x0, x1 in sorted(short[y]):
+            if span[1] < x1 and x0 - span[1] < 25:
+                span[1] = x1
+        for x0, x1 in sorted(short[y], reverse=True):
+            if span[0] > x0 and span[0] - x1 < 25:
+                span[0] = x0
+    # 보표 줄은 가까이에 양 끝이 같은 줄이 셋 이상 더 있다. 'Mute' 점선·도돌이 괄호 같은 짧은 선이 보표에 붙지 않게 따로 묶는다
+    alike = lambda a, b: abs(lines[a][0] - lines[b][0]) < 3 and abs(lines[a][1] - lines[b][1]) < 3
+    staff = [y for y in lines if sum(0 < abs(o - y) < 45 and alike(y, o) for o in lines) >= 3]
+    groups = []
+    for ys in (sorted(staff), sorted(set(lines) - set(staff))):
+        cur = []
+        for y in ys:
+            if cur and (len(cur) >= 2 and abs((y - cur[-1]) - (cur[-1] - cur[-2])) > 0.6 or y - cur[-1] > 8):
+                groups.append(cur)
+                cur = []
+            cur.append(y)
+        if cur:
             groups.append(cur)
-            cur = []
-        cur.append(y)
-    if cur:
-        groups.append(cur)
     out = []
-    for g in groups:
+    for g in sorted(groups):
         x0 = min(lines[y][0] for y in g)
         x1 = max(lines[y][1] for y in g)
         out.append((g, x0, x1))
     return out
+
+
+def find_tabs(staves):
+    """타브 보표만: 6줄(기타), 4줄(베이스)."""
+    return [s for s in staves if len(s[0]) in TUNINGS and s[2] - s[1] > 40]
 
 
 def page_chars(page):
@@ -69,8 +107,8 @@ def page_chars(page):
                 for k, c in enumerate(s["chars"]):
                     o = ord(c["c"])
                     pua = 0xF020 <= o <= 0xF0FF  # 심볼 글꼴: 글꼴 이름이 숨겨진 PDF에서는 악보 기호가 이 영역에 들어 있음
-                    chars.append(dict(c=c["c"], sym=chr(o - 0xF000) if pua else c["c"],
-                                      music=pua or s["font"].startswith("Maestro"),
+                    chars.append(dict(c=c["c"], sym=chr(o - 0xF000) if pua else SMUFL.get(o, c["c"]),
+                                      music=pua or 0xE000 <= o < 0xF020 or s["font"].startswith("Maestro"),
                                       bbox=fitz.Rect(c["bbox"]), origin=fitz.Point(c["origin"]),
                                       font=s["font"], size=s["size"], color=s["color"], span=sid, idx=k))
     return chars
@@ -91,9 +129,9 @@ def find_tab_tokens(chars, tab_staves):
         tb = tight_box(ch)
         cy = (tb.y0 + tb.y1) / 2
         for si, (ys, x0, x1) in enumerate(tab_staves):
-            gap = (ys[-1] - ys[0]) / 5
+            gap = (ys[-1] - ys[0]) / (len(ys) - 1)
             if ys[0] - gap * 0.6 <= cy <= ys[-1] + gap * 0.6 and x0 - 2 <= tb.x0 <= x1 + 2:
-                string = min(range(6), key=lambda k: abs(ys[k] - cy))
+                string = min(range(len(ys)), key=lambda k: abs(ys[k] - cy))
                 if abs(ys[string] - cy) < gap * 0.45:
                     cand.append((si, string, ch))
                 break
@@ -111,13 +149,20 @@ def find_tab_tokens(chars, tab_staves):
         t = tokens[-1] if tokens else None
         last = t["chars"][-1] if t else None
         # 한 숫자의 자리는 같은 span 안에서 연달아 나온 글자 (다른 span이면 옆 박자의 다른 숫자)
-        if t and t["staff"] == si and t["string"] == string + 1 and last["span"] == ch["span"]                 and ch["idx"] == last["idx"] + 1 and -0.3 <= ch["bbox"].x0 - last["bbox"].x1 < ch["size"] * 0.3 \
+        if t and t["staff"] == si and t["string"] == string + 1 and last["span"] == ch["span"]                 and ch["idx"] == last["idx"] + 1 and -0.15 * ch["size"] <= ch["bbox"].x0 - last["bbox"].x1 < ch["size"] * 0.3 \
                 and int("".join(c["c"] for c in t["chars"]) + ch["c"]) <= MAX_FRET:
             t["chars"].append(ch)
         else:
             tokens.append(dict(staff=si, string=string + 1, chars=[ch]))
     for t in tokens:
         t["fret"] = int("".join(c["c"] for c in t["chars"]))
+    marks = [c for c in chars if c["c"] in "()" and c["font"] == main_font[0]]
+    for t in tokens:  # '(7)': 괄호도 숫자와 한 덩어리로 옮긴다
+        a, b, size = t["chars"][0], t["chars"][-1], t["chars"][0]["size"]
+        same = [c for c in marks if abs(c["origin"].y - a["origin"].y) < size * 0.25]
+        left = [c for c in same if c["c"] == "(" and -0.3 < a["bbox"].x0 - c["bbox"].x1 < size * 0.4]
+        right = [c for c in same if c["c"] == ")" and -0.3 < c["bbox"].x0 - b["bbox"].x1 < size * 0.4]
+        t["paren"] = left[:1] + right[:1]
     return tokens, main_font
 
 
@@ -171,7 +216,9 @@ def find_chords(chars, staves):
             for ch in visible:
                 if id(ch) in used or id(ch) in ids:
                     continue
-                if -1.2 <= ch["bbox"].x0 - last["bbox"].x1 < 1.5 and ch["bbox"].x0 > last["bbox"].x0:
+                # 'D sus4'처럼 루트와 꼬리 사이에 좁은 빈칸을 넣은 악보가 있다
+                far = 2.2 if last is r and ch["c"].islower() else 1.5
+                if -1.2 <= ch["bbox"].x0 - last["bbox"].x1 < far and ch["bbox"].x0 > last["bbox"].x0:
                     if ch["music"] and ch["sym"] in "#b()" and abs(ch["origin"].y - base_y) < 6:
                         nxt = ch
                     elif ch["font"] == font and abs(ch["origin"].y - base_y) < 2                             and (id(ch) not in root_ids or last["c"] == "/"):  # 붙어 있는 다음 코드는 따로 센다
@@ -385,7 +432,7 @@ def find_harmonics(chars, tokens, tab_staves):
 
 
 def staff_line_width(page):
-    ws = [p.get("width") or 0.5 for p in page.get_drawings()
+    ws = [p.get("width") or 0.5 for p in drawings(page)
           if any(it[0] == "l" and abs(it[1].y - it[2].y) < 0.3 and abs(it[1].x - it[2].x) > 100 for it in p["items"])]
     ws.sort()
     return ws[len(ws) // 2] if ws else 0.5
@@ -404,22 +451,62 @@ def local_plan(rows, o):
     return ([p for x, p in sigs if x <= o.x + 2] or [sigs[0][1]])[-1]
 
 
-def process(src, n, dst, debug=False, highlight=False, max_fret=22, plan=None, plans=None, capo=0):
+def overlay(page, writes, lw, highlight=False, debug=False):
+    """바뀐 자리를 흰 박스로 덮고 새 글자를 쓴다 (redaction은 큰 bbox를 가진 쉼표·꼬리 글꼴까지 지워서 쓰지 않는다).
+
+    PyMuPDF 새 버전은 글자 하나를 넣을 때마다 쪽 전체를 다시 훑어서 몹시 느리다 → 그리기 명령을 모아 한 번에 넣는다.
+    """
+    if not writes:
+        return
+    to_pdf = ~page.transformation_matrix
+    at = lambda x, y: "%.4f %.4f" % tuple(fitz.Point(x, y) * to_pdf)
+    rgb = lambda c, op: "%g %g %g %s" % (*c, op)
+    out = ["1 1 1 rg"]
+    for clear, *_ in writes:
+        r = fitz.Rect(clear) * to_pdf
+        out.append("%.4f %.4f %.4f %.4f re f" % (r.x0, r.y0, r.width, r.height))
+    out.append("0 0 0 RG 0 J 0 j [] 0 d")
+    text, fonts = [], set()
+    for clear, items, lines, diamonds in writes:
+        for y, x0, x1 in lines:
+            out.append(f"{lw:g} w {at(x0, y)} m {at(x1, y)} l S")
+        for r in diamonds:  # 속이 빈 ◇ (원본 글리프 크기)
+            cx, cy = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
+            out.append(f"0.55 w {at(r.x0, cy)} m {at(cx, r.y0)} l {at(r.x1, cy)} l {at(cx, r.y1)} l h B")
+        for txt, pt, fn, fs, why in items:
+            fonts.add(fn)
+            color = COLORS.get(why, (0, 0, 0)) if highlight else (0, 0, 0)
+            code = txt.encode("latin-1", "replace").hex()
+            text.append(f"BT {rgb(color, 'rg')} 0 Tr /{fn} {fs:g} Tf 1 0 0 1 {at(*pt)} Tm <{code}> Tj ET")
+        if debug:
+            r = fitz.Rect(clear) * to_pdf
+            text.append("1 0 0 RG 0.3 w %.4f %.4f %.4f %.4f re S" % (r.x0, r.y0, r.width, r.height))
+    for fn in sorted(fonts):
+        page.insert_font(fontname=fn)
+    shape = page.new_shape()
+    shape.totalcont = "\nq\n" + "\n".join(out + text) + "\nQ\n"
+    shape.commit()
+
+
+def process(src, n, dst, debug=False, highlight=False, max_fret=22, plan=None, plans=None, capo=0, marked=None, bass_fret=20):
     """plan: 코드 표기용 (음이름 칸, ♭ 선호). 오선보를 함께 옮길 때 조표와 #·♭을 맞추려고 넘긴다.
     plans: 조가 중간에 바뀌는 곡용. 쪽 번호 → [(오선보 윗줄 y, [(조표 x, plan)])]
-    capo: 이만큼 카포로 올린다. 악보는 그대로 두고(n=0) 카포 때문에 닿지 않는 높은 음만 옮긴 뒤 'Capo N'을 적는다."""
+    capo: 이만큼 카포로 올린다. 악보는 그대로 두고(n=0) 카포 때문에 닿지 않는 높은 음만 옮긴 뒤 'Capo N'을 적는다.
+    bass_fret: 4줄 베이스 타브에 쓸 최대 프렛 (max_fret은 6줄 기타용)
+    marked: 바뀐 곳을 색으로 표시한 사본도 함께 저장할 경로."""
     doc = fitz.open(src)
+    doc2 = fitz.open(src) if marked else None
     report = Counter()
     if capo:
         n, capo_fret = 0, original_capo(doc) + capo
-        max_fret -= capo_fret  # 악보 숫자는 카포에서부터 센다
+        max_fret, bass_fret = max_fret - capo_fret, bass_fret - capo_fret  # 악보 숫자는 카포에서부터 센다
     issues = []
     chord_map = {}
     flat = plan
     first_chords = None
     for pno, page in enumerate(doc):
         staves = find_staves(page)
-        tab_staves = [s for s in staves if len(s[0]) == 6]
+        tab_staves = find_tabs(staves)
         chars = page_chars(page)
         tokens, tab_font = find_tab_tokens(chars, tab_staves)
         chords = find_chords(chars, staves)
@@ -427,14 +514,15 @@ def process(src, n, dst, debug=False, highlight=False, max_fret=22, plan=None, p
             first_chords = chords
             flat = flat or key_plan(n, chords)
 
-        # writes: (덮을 영역, [(글자, 위치, 글꼴, 크기, 색)], [다시 그릴 선 (y, x0, x1)], [새로 그릴 ◇ 영역])
+        # writes: (덮을 영역, [(글자, 위치, 글꼴, 크기, 바뀐 이유)], [다시 그릴 선 (y, x0, x1)], [새로 그릴 ◇ 영역])
         writes = []
         lw = staff_line_width(page)
         harm = find_harmonics(chars, tokens, tab_staves)
         for si, (ys, sx0, sx1) in enumerate(tab_staves):
+            neck = dict(tuning=TUNINGS[len(ys)], max_fret=bass_fret if len(ys) == 4 else max_fret)
             staff_toks = [t for t in tokens if t["staff"] == si]
             beats = group_beats([t for t in staff_toks if id(t) not in harm])
-            res = relocate_staff([[(t["string"], t["fret"]) for t in b] for b in beats], n, max_fret=max_fret)
+            res = relocate_staff([[(t["string"], t["fret"]) for t in b] for b in beats], n, **neck)
             jobs = [(t, ns, nf, why) for b, r in zip(beats, res) for t, (ns, nf, why) in zip(b, r)]
             harm_res = {}
             for t in staff_toks:
@@ -442,7 +530,7 @@ def process(src, n, dst, debug=False, highlight=False, max_fret=22, plan=None, p
                 if h:
                     head = h["head"]
                     if id(head) not in harm_res:
-                        harm_res[id(head)] = transpose_harmonic(head["string"], head["fret"], n, max_fret=max_fret)
+                        harm_res[id(head)] = transpose_harmonic(head["string"], head["fret"], n, **neck)
                     jobs.append((t, *harm_res[id(head)]))
 
             def lines_in(r):
@@ -465,28 +553,32 @@ def process(src, n, dst, debug=False, highlight=False, max_fret=22, plan=None, p
                 box = fitz.Rect(tight_box(c0))
                 for c in t["chars"][1:]:
                     box |= tight_box(c)
+                for c in t["paren"]:
+                    r = tight_box(c)
+                    box |= fitz.Rect(r.x0, r.y0, r.x1, r.y1 + c["size"] * 0.2)
                 fs, fn = c0["size"], pick_font(c0["font"])
                 cx = (box.x0 + box.x1) / 2
                 old_clear = fitz.Rect(box.x0 - 0.2, box.y0 - 0.2, box.x1 + 0.2, box.y1 + 0.2)
+                # 숫자 둘레에 비워 둔 틈(약 0.8pt)까지 이어야 줄이 끊겨 보이지 않는다
+                mend = max(old_clear.x0 - 0.9, sx0), min(old_clear.x1 + 0.9, sx1)
                 if why == "dropped":
                     report["dropped"] += 1
                     issues.append(dict(page=pno + 1, kind="dropped",
                                        text=f"{loc} {t['string']}번줄 {t['fret']} → 삭제 (옥타브 중복음, 운지 불가)"))
-                    writes.append((old_clear, [], [(ys[t["string"] - 1], old_clear.x0, old_clear.x1)], []))
+                    writes.append((old_clear, [], [(ys[t["string"] - 1], *mend)], []))
                     continue
-                new_text = str(nf)
+                new_text = "".join(c["c"] for c in t["paren"][:1] if c["c"] == "(") + str(nf) + "".join(c["c"] for c in t["paren"][-1:] if c["c"] == ")")
                 new_w = fitz.get_text_length(new_text, fontname=fn, fontsize=fs)
                 x = cx - new_w / 2
                 dy = ys[ns - 1] - ys[t["string"] - 1]
                 y = c0["origin"].y + dy
-                color = COLORS.get(why, (0, 0, 0)) if highlight else (0, 0, 0)
                 new_clear = fitz.Rect(x - 0.4, box.y0 + dy - 0.2, x + new_w + 0.4, box.y1 + dy + 0.2)
                 if ns == t["string"]:
-                    writes.append((old_clear | new_clear, [(new_text, fitz.Point(x, y), fn, fs, color)], [], []))
+                    writes.append((old_clear | new_clear, [(new_text, fitz.Point(x, y), fn, fs, why)], [], []))
                 else:
                     # 원래 자리: 덮고 타브 선 복구 / 새 자리: 흰 배경 + 숫자
-                    writes.append((old_clear, [], [(ys[t["string"] - 1], old_clear.x0, old_clear.x1)], []))
-                    writes.append((new_clear, [(new_text, fitz.Point(x, y), fn, fs, color)], [], []))
+                    writes.append((old_clear, [], [(ys[t["string"] - 1], *mend)], []))
+                    writes.append((new_clear, [(new_text, fitz.Point(x, y), fn, fs, why)], [], []))
                 # ◇ 기호: 줄이 바뀌면 같이 옮기고, 일반음으로 바뀌면 지운다
                 if h and h["diamond"] is not None and (why == "harm_plain" or ns != t["string"]):
                     dr = diamond_rect(h["diamond"])
@@ -526,11 +618,11 @@ def process(src, n, dst, debug=False, highlight=False, max_fret=22, plan=None, p
             items = []
             for txt, sz in parts:
                 if txt:
-                    items.append((txt, fitz.Point(x, y), "helv", sz, (0, 0, 0)))
+                    items.append((txt, fitz.Point(x, y), "helv", sz, None))
                     x += fitz.get_text_length(txt, fontname="helv", fontsize=sz)
             clear = fitz.Rect(box.x0 - 0.2, box.y0 - 0.3, max(box.x1, x) + 0.3, box.y1 + 0.3)
             # 덮은 자리에 걸친 보표 줄은 다시 긋는다
-            cut = [(y, max(clear.x0, sx0), min(clear.x1, sx1)) for ys, sx0, sx1 in staves if len(ys) in (5, 6) and sx1 - sx0 > 40
+            cut = [(y, max(clear.x0, sx0), min(clear.x1, sx1)) for ys, sx0, sx1 in staves if len(ys) in (4, 5, 6) and sx1 - sx0 > 40
                    for y in ys if clear.y0 - lw < y < clear.y1 + lw and clear.x0 < sx1 and clear.x1 > sx0]
             writes.append((clear, items, cut, []))
             report["chords"] += 1
@@ -540,21 +632,9 @@ def process(src, n, dst, debug=False, highlight=False, max_fret=22, plan=None, p
             elif new not in seen.split(" · "):  # 조바꿈 뒤에는 같은 코드도 표기가 다를 수 있다 (Ab · G#)
                 chord_map[ch["text"]] = seen + " · " + new
 
-        # redaction은 큰 bbox를 가진 악보 글꼴(쉼표·꼬리 등)까지 지워버림 → 흰 박스로 덮고 다시 쓴다
-        for clear, *_ in writes:
-            page.draw_rect(clear, color=None, fill=(1, 1, 1), overlay=True)
-        for clear, items, lines, diamonds in writes:
-            for ly, lx0, lx1 in lines:
-                page.draw_line((lx0, ly), (lx1, ly), color=(0, 0, 0), width=lw)
-            for r in diamonds:  # 속이 빈 ◇ (원본 글리프 크기)
-                cxm, cym = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
-                pts = [fitz.Point(r.x0, cym), fitz.Point(cxm, r.y0), fitz.Point(r.x1, cym), fitz.Point(cxm, r.y1),
-                       fitz.Point(r.x0, cym)]
-                page.draw_polyline(pts, color=(0, 0, 0), fill=(1, 1, 1), width=0.55, closePath=True)
-            for txt, pt, fn, fs, col in items:
-                page.insert_text(pt, txt, fontname=fn, fontsize=fs, color=col)
-            if debug:
-                page.draw_rect(clear, color=(1, 0, 0), width=0.3)
+        overlay(page, writes, lw, highlight, debug)
+        if marked:
+            overlay(doc2[pno], writes, lw, True, debug)
         report["tab_staves"] += len(tab_staves)
         report["tokens_seen"] += len(tokens)
     keys = None
@@ -562,8 +642,11 @@ def process(src, n, dst, debug=False, highlight=False, max_fret=22, plan=None, p
         orig = key_name(first_chords)
         keys = dict(original=orig, target=transpose_key_name(orig, capo or n, key_plan(capo, first_chords) if capo else flat))
     if capo:
-        write_capo(doc, f"Capo {capo_fret}")
+        for d in filter(None, (doc, doc2)):
+            write_capo(d, f"Capo {capo_fret}")
     doc.save(dst, garbage=3, deflate=True)
+    if marked:
+        doc2.save(marked, garbage=3, deflate=True)
     return dict(counts=dict(report), issues=issues, chords=chord_map, key=keys, capo=capo_fret if capo else None)
 
 
@@ -575,8 +658,8 @@ def original_capo(doc):
 
 def write_capo(doc, text):
     """첫 쪽 첫 보표 위의 빈자리에 카포 안내를 적는다."""
-    page = next((p for p in doc if any(len(s[0]) in (5, 6) for s in find_staves(p))), doc[0])
-    staves = [s for s in find_staves(page) if len(s[0]) in (5, 6) and s[2] - s[1] > 40]
+    page = next((p for p in doc if any(len(s[0]) in (4, 5, 6) for s in find_staves(p))), doc[0])
+    staves = [s for s in find_staves(page) if len(s[0]) in (4, 5, 6) and s[2] - s[1] > 40]
     ys, x0, x1 = min(staves, key=lambda s: s[0][0])
     size = 11
     w, h = fitz.get_text_length(text, "hebo", size) + 8, size + 6
@@ -610,26 +693,68 @@ def transpose_key_name(name, n, plan):
     return shift_note(root, n, plan) + ("m" if minor else "")
 
 
+def signature(chars, staves):
+    """첫 오선보 음자리표 뒤의 조표 (♯ +개수, ♭ -개수). 음자리표가 없으면 None."""
+    from .notation import CLEF, SIG
+    for ys, x0, x1 in staves:
+        if len(ys) != 5 or x1 - x0 <= 40:
+            continue
+        g = (ys[-1] - ys[0]) / 4
+        row = sorted((c for c in chars if c["music"] and not c["c"].isspace() and ys[0] - g < c["origin"].y < ys[-1] + g and x0 - 5 < c["origin"].x < x1), key=lambda c: c["origin"].x)
+        clef = next((c for c in row if c["sym"] in CLEF and c["origin"].x - x0 < 6 * g), None)
+        if not clef:
+            continue
+        run, x = [], clef["origin"].x + 5 * g
+        for c in (c for c in row if c["origin"].x > clef["origin"].x + 1):
+            sign = {"#": 1, "b": -1}.get(c["sym"])
+            if not sign or run and c["sym"] != run[0]["sym"] or len(run) == 7 or c["origin"].x > x + 2.2 * g:
+                break
+            if abs((ys[-1] - c["origin"].y) / (g / 2) - SIG[sign][len(run)] - CLEF[clef["sym"]][0]) > .35:
+                break
+            run.append(c)
+            x = c["origin"].x
+        return len(run) * (1 if run and run[0]["sym"] == "#" else -1)
+    return None
+
+
+def signature_key(f, minor=False):
+    """조표 → 조 이름."""
+    majors = ["Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#"]
+    minors = ["Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#", "G#", "D#", "A#"]
+    return minors[f + 7] + "m" if minor else majors[f + 7]
+
+
 def analyze(src):
-    """업로드 직후 분석: 지원 여부, 페이지 수, 타브 줄·숫자·코드 수, 원키 추정."""
+    """업로드 직후 분석: 페이지 수, 타브 줄·숫자·오선보·음표·코드 수, 원키 추정. supported는 악보 종류별 지원 여부."""
     doc = fitz.open(src)
-    out = dict(pages=doc.page_count, tab_staves=0, frets=0, chords=0, has_text=False, key=None)
-    first_chords = None
+    out = dict(pages=doc.page_count, tab_staves=0, frets=0, bass_frets=0, chords=0, note_staves=0, notes=0, has_text=False, key=None)
+    first_chords = last_chord = sig = None
     for page in doc:
         chars = page_chars(page)
         if chars:
             out["has_text"] = True
         staves = find_staves(page)
-        tab_staves = [s for s in staves if len(s[0]) == 6]
+        tab_staves = find_tabs(staves)
         tokens, _ = find_tab_tokens(chars, tab_staves)
         chords = find_chords(chars, staves)
         out["tab_staves"] += len(tab_staves)
         out["frets"] += len(tokens)
+        out["bass_frets"] += sum(len(tab_staves[t["staff"]][0]) == 4 for t in tokens)
+        out["note_staves"] += sum(len(ys) == 5 and x1 - x0 > 40 for ys, x0, x1 in staves)
+        out["notes"] += sum(c["music"] and c["sym"] in "œ˙w\xcf\xfa" for c in chars)
         out["chords"] += len(chords)
-        if chords and first_chords is None:
-            first_chords = chords
+        if sig is None:
+            sig = signature(chars, staves)
+        if chords:
+            first_chords = first_chords or chords
+            last_chord = max(chords, key=lambda c: (round(c["chars"][0]["origin"].y), c["chars"][0]["origin"].x))
     if first_chords:
         out["key"] = key_name(first_chords)
+    if sig is not None and not (out["frets"] and first_chords):  # 타브나 코드가 없으면 조표로 정한다. 첫·끝 코드가 나란한 단조면 단조로 본다
+        from .notation import choose_interval
+        minor = signature_key(sig, True) in ([key_name([c]) for c in (first_chords[0], last_chord)] if first_chords else [])
+        out["key"] = signature_key(sig, minor)
+        out["targets"] = {n: signature_key(sig + choose_interval(sig, n)[1], minor) for n in range(-6, 7) if n}
     out["capo"] = original_capo(doc)
-    out["supported"] = out["has_text"] and out["frets"] > 0
+    out["supported"] = dict(tab=out["frets"] > out["bass_frets"], bass=out["bass_frets"] > 0, keys=out["note_staves"] > 0 and out["notes"] > 0 and not out["frets"])
     return out

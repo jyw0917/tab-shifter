@@ -55,7 +55,7 @@ def test_analyze_detects_tab_and_key():
     r = upload(make_tab_pdf(E5 + RIFF))
     assert r.status_code == 200
     j = r.json()
-    assert j["supported"] and j["reason"] is None
+    assert j["supported"] == dict(tab=True, bass=False, keys=False) and j["reasons"]["tab"] is None and "기타 타브" in j["reasons"]["keys"]
     assert j["tab_staves"] == 1 and j["frets"] == 6 and j["chords"] == 2 and j["key"] == "E"
 
 
@@ -78,7 +78,7 @@ def test_pdf_work_runs_one_at_a_time(monkeypatch):
     ts = [threading.Thread(target=go, args=(n,)) for n in (-3, -2, -1, 1, 2)]
     [t.start() for t in ts]
     [t.join() for t in ts]
-    assert codes == [200] * 5 and len(most) == 10 and max(most) == 1
+    assert codes == [200] * 5 and len(most) == 5 and max(most) == 1
 
 
 def test_too_many_waiting_is_refused_then_recovers(monkeypatch):
@@ -154,14 +154,14 @@ def test_scanned_like_pdf_reports_reason():
     doc = fitz.open()
     doc.new_page()
     j = upload(doc.tobytes()).json()
-    assert not j["supported"] and "스캔" in j["reason"]
+    assert not any(j["supported"].values()) and all("스캔" in r for r in j["reasons"].values())
 
 
 def test_pdf_without_tab_reports_reason():
     doc = fitz.open()
     doc.new_page().insert_text((50, 50), "Hello world", fontname="helv")
     j = upload(doc.tobytes()).json()
-    assert not j["supported"] and "타브" in j["reason"]
+    assert not any(j["supported"].values()) and "타브" in j["reasons"]["tab"] and "오선" in j["reasons"]["keys"]
 
 
 @pytest.mark.parametrize("semi", [0, 7, -7])

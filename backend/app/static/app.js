@@ -1,7 +1,7 @@
 "use strict";
 const $ = (s) => document.querySelector(s);
 
-const state = { upload: null, semi: 0, job: null, which: "result", page: 1, converted: null };
+const state = { kind: null, upload: null, semi: 0, job: null, which: "result", page: 1, converted: null };
 
 // ---------------------------------------------------------------- 키 이름 (화면 표시용 추정, 실제 결과는 서버 기준)
 const SHARP = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -20,13 +20,61 @@ function shiftKey(name, n) {
 }
 const pretty = (k) => k ? k.replace(/#/g, "♯").replace(/([A-G])b/g, "$1♭") : k;
 
+// ---------------------------------------------------------------- 악보 종류
+const kinds = document.querySelectorAll('input[name="kind"]');
+kinds.forEach((r) => r.addEventListener("change", () => setKind(r.value)));
+
+const KIND_NAME = { tab: "기타 타브", bass: "베이스 타브", keys: "건반 오선지" };
+const NECK = {
+  tab: { label: "내 기타 프렛 수", tuning: "EADGBE", frets: [21, 22, 24], base: 22 },
+  bass: { label: "내 베이스 프렛 수", tuning: "EADG", frets: [20, 21, 22, 24], base: 20 },
+};
+
+function setKind(kind) {
+  const neck = NECK[kind];
+  if (neck && kind !== state.neck) {
+    state.neck = kind;
+    $("#fret-label").textContent = neck.label;
+    $("#tuning").textContent = neck.tuning;
+    $("#max-fret").replaceChildren(...neck.frets.map((f) => new Option(`${f}프렛${f === neck.base ? " (기본)" : ""}`, f, f === neck.base, f === neck.base)));
+  }
+  $("#capo-row").hidden = kind !== "tab";
+  state.kind = kind;
+  kinds.forEach((r) => { r.checked = r.value === kind; });
+  $("#upload-card").setAttribute("aria-disabled", "false");
+  input.disabled = false;
+  $("#guitar-options").hidden = kind === "keys";
+  resetResult();
+  showReason();
+  updateOptions();
+}
+
+// 올린 악보가 고른 종류와 맞는지. 다른 종류로는 되는 악보면 바로 바꿀 수 있게 한다
+const reasonNow = () => state.upload && state.kind ? state.upload.reasons[state.kind] : null;
+function showReason() {
+  const el = $("#upload-error"), reason = reasonNow();
+  if (!state.upload) return;
+  showError(el, reason || "");
+  const other = Object.keys(KIND_NAME).find((k) => !state.upload.reasons[k]);
+  if (reason && other) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "switch";
+    b.textContent = `${KIND_NAME[other]}로 바꾸기`;
+    b.addEventListener("click", () => setKind(other));
+    el.append(b);
+  }
+}
+
 // ---------------------------------------------------------------- 업로드
 const dz = $("#dropzone");
 const input = $("#file-input");
+input.disabled = true; // 악보 종류를 먼저 고른다
+kinds.forEach((r) => { r.checked = false; });
 
 ["dragenter", "dragover"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add("drag"); }));
 ["dragleave", "drop"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove("drag"); }));
-dz.addEventListener("drop", (e) => { const f = e.dataTransfer.files[0]; if (f) upload(f); });
+dz.addEventListener("drop", (e) => { const f = e.dataTransfer.files[0]; if (f && state.kind) upload(f); });
 dz.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
 input.addEventListener("change", () => { if (input.files[0]) upload(input.files[0]); input.value = ""; });
 // 창 다른 곳에 떨어뜨려도 브라우저가 PDF를 열지 않게
@@ -60,11 +108,8 @@ async function upload(file) {
     if (!res.ok) throw new Error(await apiError(res));
     const info = await res.json();
     renderFileInfo(info);
-    if (info.reason) {
-      showError($("#upload-error"), info.reason);
-    } else {
-      state.upload = info;
-    }
+    state.upload = info;
+    showReason();
   } catch (err) {
     $("#file-info").hidden = true;
     showError($("#upload-error"), err.message || "업로드에 실패했습니다.");
@@ -82,7 +127,10 @@ function renderFileInfo(info) {
   name.className = "name";
   name.textContent = `📄 ${info.filename}.pdf`;
   el.append(name);
-  const tags = [`${info.pages}페이지`, `타브 ${info.tab_staves}줄`, `숫자 ${info.frets}개`, `코드 ${info.chords}개`];
+  const tags = [`${info.pages}페이지`];
+  if (info.frets) tags.push(`타브 ${info.tab_staves}줄`, `숫자 ${info.frets}개`);
+  else if (info.note_staves) tags.push(`오선 ${info.note_staves}줄`);
+  tags.push(`코드 ${info.chords}개`);
   if (info.key) tags.push(`원키(추정) ${pretty(info.key)}`);
   for (const t of tags) {
     const s = document.createElement("span");
@@ -102,15 +150,15 @@ function setSemi(v) {
 function updateStale() {
   if (state.job) $("#stale").hidden = settingsKey() === state.converted;
 }
-const useCapo = () => state.semi > 0 && $("#capo").checked;
-const settingsKey = () => [state.semi, $("#max-fret").value, useCapo() ? "capo" : $("#notation").checked].join();
-["#notation", "#capo", "#max-fret"].forEach((id) => $(id).addEventListener("change", () => { updateOptions(); updateStale(); }));
+const useCapo = () => state.kind === "tab" && state.semi > 0 && $("#capo").checked;
+const settingsKey = () => (state.kind === "keys" ? ["keys", state.semi] : [state.kind, state.semi, $("#max-fret").value, useCapo()]).join();
+["#capo", "#max-fret"].forEach((id) => $(id).addEventListener("change", () => { updateOptions(); updateStale(); }));
 $("#minus").addEventListener("click", () => setSemi(state.semi - 1));
 $("#plus").addEventListener("click", () => setSemi(state.semi + 1));
 document.querySelectorAll("#quick button").forEach((b) => b.addEventListener("click", () => setSemi(+b.dataset.v)));
 
 function updateOptions() {
-  const ready = !!state.upload;
+  const ready = !!state.upload && !!state.kind && !reasonNow();
   $("#option-card").setAttribute("aria-disabled", String(!ready));
   const s = state.semi;
   $("#semi").textContent = s > 0 ? `+${s}` : String(s);
@@ -120,7 +168,7 @@ function updateOptions() {
   if (key && s !== 0) {
     kt.innerHTML = "";
     const a = document.createElement("b"); a.textContent = pretty(key);
-    const b = document.createElement("b"); b.textContent = pretty(shiftKey(key, s));
+    const b = document.createElement("b"); b.textContent = pretty(state.upload.targets ? state.upload.targets[s] : shiftKey(key, s));
     kt.append(a, " → ", b);
   } else {
     kt.textContent = key ? `원키(추정) ${pretty(key)}` : "";
@@ -129,8 +177,7 @@ function updateOptions() {
   $("#capo").disabled = s < 0;
   const at = s + ((state.upload && state.upload.capo) || 0);
   $("#capo-hint").textContent = s > 0 ? `— ${at}프렛에 끼우고 원래 운지 그대로` : s < 0 ? "— 키를 내릴 때는 쓸 수 없습니다" : "— 키를 올릴 때, 원래 운지 그대로";
-  $("#notation").disabled = useCapo();
-  $("#convert").disabled = !ready || s === 0;
+  $("#convert").disabled = !ready || s === 0 || state.converting;
 }
 
 // ---------------------------------------------------------------- 변환
@@ -139,17 +186,19 @@ $("#convert").addEventListener("click", convert);
 async function convert() {
   const st = $("#convert-status");
   st.hidden = false;
-  st.innerHTML = '<span class="spinner"></span> 악보를 분석하고 운지를 다시 잡는 중… <span class="muted">(다른 사람이 변환 중이면 조금 더 걸립니다)</span>';
-  $("#convert").disabled = true;
-  const key = settingsKey();
+  st.innerHTML = '<span class="spinner"></span> 악보를 바꾸는 중… <span class="muted">(다른 사람이 변환 중이면 조금 더 걸립니다)</span>';
+  const key = settingsKey(), kind = state.kind, uploadId = state.upload.upload_id;
+  state.converting = true;
+  updateOptions();
   try {
     const res = await fetch("/api/transpose", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ upload_id: state.upload.upload_id, semitones: state.semi, max_fret: +$("#max-fret").value, notation: $("#notation").checked, capo: useCapo() }),
+      body: JSON.stringify({ upload_id: uploadId, kind, semitones: state.semi, max_fret: kind === "keys" ? null : +$("#max-fret").value, capo: useCapo() }),
     });
     if (!res.ok) throw new Error(await apiError(res));
     const job = await res.json();
+    if (kind !== state.kind || !state.upload || uploadId !== state.upload.upload_id) { st.hidden = true; return; } // 그 사이 종류나 악보를 바꿨다
     state.job = job;
     state.converted = key;
     state.page = 1;
@@ -158,9 +207,12 @@ async function convert() {
   } catch (err) {
     st.textContent = "⚠ " + (err.message || "변환에 실패했습니다.");
   } finally {
+    state.converting = false;
     updateOptions();
   }
 }
+
+const sigText = (f) => f === 0 ? "조표 없음" : `${f > 0 ? "♯" : "♭"} ${Math.abs(f)}개`;
 
 const KIND_LABEL = {
   relocated: "다른 줄로 옮김", octave: "옥타브 변경", filled: "빈 줄 채움",
@@ -168,6 +220,10 @@ const KIND_LABEL = {
 };
 
 function renderResult(job) {
+  const keys = job.kind === "keys";
+  $("#dl-marked").hidden = keys; // 건반 악보는 모든 음이 똑같이 움직여서 표시할 것이 없다
+  $('.seg [data-which="marked"]').hidden = keys;
+  if (keys && state.which === "marked") selectView("result");
   $("#result-card").hidden = false;
   $("#stale").hidden = true;
   const sign = job.semitones > 0 ? `+${job.semitones}` : String(job.semitones);
@@ -180,8 +236,8 @@ function renderResult(job) {
   $("#dl-marked").href = `/api/jobs/${job.job_id}/download?marked=1`;
 
   const c = job.counts;
-  const chips = job.capo ? [["카포", `${job.capo}프렛`]] : [["숫자", c.frets || 0], ["코드", c.chords || 0]];
-  if (job.notation.status === "done") chips.push(["오선보 음표", job.notation.notes]);
+  const chips = keys ? [["코드", c.chords || 0], ["조표", `${sigText(job.notation.sig[0])} → ${sigText(job.notation.sig[1])}`]] : job.capo ? [["카포", `${job.capo}프렛`]] : [["숫자", c.frets || 0], ["코드", c.chords || 0]];
+  if (job.notation.status === "done") chips.unshift(["음표", job.notation.notes]);
   for (const k of ["relocated", "octave", "filled", "harmonic", "harm_plain", "dropped", "failed"]) {
     if (c[k]) chips.push([KIND_LABEL[k], c[k]]);
   }
@@ -204,8 +260,16 @@ function renderResult(job) {
     unsupported: "이 악보의 오선보는 아직 변환할 수 없어서 원래 키 그대로 두었습니다. 타브와 코드만 바뀌었습니다.",
     capo: `카포를 ${job.capo}프렛에 끼우고 치세요. 타브 숫자는 카포에서부터 센 프렛이고, 코드와 오선보는 원래 악보 그대로(카포를 낀 손 모양 기준)입니다.`
       + (job.counts.frets ? ` 카포 때문에 기타 끝 프렛을 넘는 음 ${job.counts.frets}개는 다른 자리로 옮겼습니다.` : ""),
-    off: "오선보는 원래 키 그대로입니다. 타브와 코드만 바뀌었습니다.",
   }[job.notation.status] || (job.notation.warnings ? `오선보에서 옮기지 못한 임시표(♯ ♭ ♮)가 ${job.notation.warnings}개 있습니다. 원본과 비교해 확인해 주세요.` : "");
+  const missing = [];
+  if (keys && job.notation.missed) missing.push(`옮기지 못하고 원래 자리에 남은 음표가 ${job.notation.missed}개 있습니다. 원본과 비교해 확인해 주세요.`);
+  if (keys && job.notation.chords_lost) missing.push(`바꾸지 못한 코드가 ${job.notation.chords_lost}개 있을 수 있습니다. 원본과 비교해 확인해 주세요.`);
+  for (const text of missing) {
+    const div = document.createElement("div");
+    div.className = "alert warn";
+    div.textContent = text;
+    w.append(div);
+  }
   if (note) {
     const div = document.createElement("div");
     div.className = "alert warn";
@@ -266,10 +330,13 @@ function resetResult() {
 
 // ---------------------------------------------------------------- 미리보기
 document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => {
-  state.which = b.dataset.which;
-  document.querySelectorAll(".seg button").forEach((x) => x.classList.toggle("on", x === b));
+  selectView(b.dataset.which);
   showPage();
 }));
+function selectView(which) {
+  state.which = which;
+  document.querySelectorAll(".seg button").forEach((x) => x.classList.toggle("on", x.dataset.which === which));
+}
 $("#prev").addEventListener("click", () => { state.page--; showPage(); });
 $("#next").addEventListener("click", () => { state.page++; showPage(); });
 

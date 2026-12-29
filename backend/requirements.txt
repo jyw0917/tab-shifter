@@ -1,5 +1,6 @@
-# 운영(Docker, Python 3.12) 기준. 로컬 Python 3.7 venv에서는 pip가 호환 버전을 골라 설치한다.
-pymupdf>=1.22
-fastapi>=0.100
-uvicorn>=0.22
-python-multipart>=0.0.6
+# 배포(Docker)와 개발 모두 Python 3.12 기준. 모든 곡으로 결과가 같은 것을 확인한 버전으로 고정한다.
+# PyMuPDF 1.27 이후는 쓰지 않는 AI 패키지(onnxruntime 등)를 함께 설치하고 더 느려서 1.26을 쓴다.
+pymupdf==1.26.7
+fastapi==0.168.0
+uvicorn==0.56.0
+python-multipart==0.0.34
