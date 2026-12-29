@@ -115,7 +115,7 @@ def convert_notation(d: Path, semitones: int, analysis: dict):
         after = analyze(str(mid))
         if any(after[k] != analysis[k] for k in ("frets", "chords", "tab_staves")):
             raise Unsupported("타브·코드 수가 달라짐")
-        return mid, dict(status="done", notes=r["notes"], warnings=r["warnings"]), dict(plan=r["plan"], plans=r["plans"])
+        return mid, dict(status="done", notes=r["notes"], warnings=r["warnings"]), dict(plan=r["plan"], plans=r["plans"], tunings=r["tunings"])
     except Unsupported as e:
         log.info("오선보 변환 안 함: %s", e)
     except Exception:

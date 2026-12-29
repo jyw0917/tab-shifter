@@ -13,12 +13,15 @@
 3. 칠 수 있는 조합이 없으면 비트 전체를 한 옥타브 올리거나(너무 낮을 때) 내린다(너무 높을 때).
 4. 그래도 없으면(예: 개방 G코드 -1) 옥타브가 겹치는 음을 빼서 칠 수 있는 조합을 찾는다 → 뺀 음은 'dropped'(프렛 None).
    빼고 나서 코드 중간에 빈 줄이 생기면 그 줄에 코드 구성음을 넣는다 → 'filled'.
-5. 그래도 없으면 원래 값 그대로 두고 'failed' (틀린 음을 조용히 쓰지 않는다).
+5. 기타로 낼 수 없는 음(최저음보다 낮거나 최고음보다 높음)이 섞인 코드는 그 음만 한 옥타브 옮겨 다시 찾는다.
+6. 그래도 없으면 코드 전체를 한 옥타브 옮긴 뒤 4처럼 겹치는 음을 뺀다.
+7. 그래도 없으면 원래 값 그대로 두고 'failed' (틀린 음을 조용히 쓰지 않는다).
 """
 from itertools import combinations, product
 
 STANDARD = (64, 59, 55, 50, 45, 40)  # 1번줄(e) ~ 6번줄(E)의 개방현 MIDI 음높이
 
+DROP_D = STANDARD[:5] + (38,)  # 6번줄만 한 음 내린 튜닝
 BASS = (43, 38, 33, 28)  # 4현 베이스 1번줄(G) ~ 4번줄(E)
 TUNINGS = {6: STANDARD, 4: BASS}  # 타브 줄 수 → 튜닝
 
@@ -190,7 +193,15 @@ def relocate_staff(beats, n, tuning=STANDARD, max_fret=22, window=8, relocate_op
             sol = best_assignment([p + shift for p in pitches], orig_strings, hand, prev_string, tuning, max_fret)
             reason = "octave"
         if sol is None:
+            lo, hi = min(tuning), max(tuning) + max_fret
+            pitches = [p + 12 if p < lo else p - 12 if p > hi else p for p in pitches]
+            sol = best_assignment(pitches, orig_strings, hand, prev_string, tuning, max_fret)
+        if sol is None:
             out = drop_duplicates(pitches, orig_strings, hand, prev_string, tuning, max_fret)
+            for shift in (12, -12):  # 옥타브를 옮기고 겹치는 음도 빼야 칠 수 있는 코드
+                if out is None:
+                    out = drop_duplicates([p + shift for p in pitches], orig_strings, hand, prev_string, tuning, max_fret)
+                    out = out and [(s, f, "octave" if why == "relocated" else why) for s, f, why in out]
             if out is not None:
                 result.append(out)
                 memo[key] = (list(beat), out)

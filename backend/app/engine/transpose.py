@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 
 import fitz
 
-from .relocate import TUNINGS, relocate_staff, transpose_harmonic
+from .relocate import DROP_D, STANDARD, TUNINGS, relocate_staff, transpose_harmonic
 
 
 MAX_FRET = 24
@@ -63,12 +63,20 @@ def find_staves(page):
                     lines[y][0] = min(lines[y][0], r.x0)
                     lines[y][1] = max(lines[y][1], r.x1)
     for y, span in lines.items():  # 숫자 자리마다 줄을 끊어 그리는 악보(Guitar Pro): 줄 끝의 짧은 토막까지 잇는다
-        for x0, x1 in sorted(short[y]):
+        for x0, x1 in sorted(short.get(y, [])):
             if span[1] < x1 and x0 - span[1] < 25:
                 span[1] = x1
-        for x0, x1 in sorted(short[y], reverse=True):
+        for x0, x1 in sorted(short.get(y, []), reverse=True):
             if span[0] > x0 and span[0] - x1 < 25:
                 span[0] = x0
+    # 숫자가 빽빽하면 짧은 토막만 남거나 토막 사이가 멀다. 토막들의 양 끝이 가까운 진짜 긴 줄과 딱 맞으면 같은 보표의 줄이다.
+    # 덧줄도 짧은 토막이지만 음자리표 뒤에서 시작하므로 보표의 왼쪽 끝과 맞지 않는다
+    real = {y: tuple(span) for y, span in lines.items() if span[1] - span[0] > 100}
+    for y, parts in short.items():
+        parts = parts + [lines[y]] if y in lines else parts
+        x0, x1 = min(p[0] for p in parts), max(p[1] for p in parts)
+        if any(0 < abs(o - y) < 45 and abs(x0 - a) < 1 and abs(x1 - b) < 1 for o, (a, b) in real.items()):
+            lines[y] = [x0, x1]
     # 보표 줄은 가까이에 양 끝이 같은 줄이 셋 이상 더 있다. 'Mute' 점선·도돌이 괄호 같은 짧은 선이 보표에 붙지 않게 따로 묶는다
     alike = lambda a, b: abs(lines[a][0] - lines[b][0]) < 3 and abs(lines[a][1] - lines[b][1]) < 3
     staff = [y for y in lines if sum(0 < abs(o - y) < 45 and alike(y, o) for o in lines) >= 3]
@@ -431,11 +439,90 @@ def find_harmonics(chars, tokens, tab_staves):
     return out
 
 
+def staff_tunings(doc):
+    """6줄 타브 보표마다 튜닝을 정한다 → {(쪽, 타브 보표 순번): DROP_D} (표준 튜닝은 넣지 않는다).
+
+    6번줄 숫자와 바로 위 오선보의 맨 아래 음을 견주어, 오선보가 한 음(반음 2개) 낮으면 드롭 D다.
+    기타 1은 표준, 기타 2는 드롭 D인 악보도 있어서 보표마다 따로 본다."""
+    from .notation import sig_alter
+    votes, counts, sig = {}, [], 0
+    for pno, page in enumerate(doc):
+        staves, chars = find_staves(page), page_chars(page)
+        tabs = find_tabs(staves)
+        counts.append(len(tabs))
+        if not any(len(t[0]) == 6 for t in tabs):
+            continue
+        found = signature(chars, staves)
+        sig = sig if found is None else found
+        heads = [c for c in chars if c["music"] and c["sym"] in "œ˙w"]
+        tokens = find_tab_tokens(chars, tabs)[0]
+        for si, (ys, _, _) in enumerate(tabs):
+            above = [s[0] for s in staves if len(s[0]) == 5 and 0 < ys[0] - s[0][-1] < 110]
+            if len(ys) != 6 or not above:
+                continue
+            note = max(above, key=lambda s: s[-1])
+            half = (note[-1] - note[0]) / 8
+            vote = Counter()
+            for t in (t for t in tokens if t["staff"] == si and t["string"] == 6):
+                column = [c["origin"].y for c in heads if abs((c["bbox"].x0 + c["bbox"].x1) / 2 - token_cx(t)) < 4
+                          and note[0] - 16 * half < c["origin"].y < ys[0]]
+                if column:
+                    step = round((note[-1] - max(column)) / half) + 2  # 도(C4)에서 몇 칸 위인지. 기타는 적힌 음보다 한 옥타브 낮게 울린다
+                    sound = 48 + 12 * (step // 7) + (0, 2, 4, 5, 7, 9, 11)[step % 7] + sig_alter(sig, step % 7)
+                    vote[sound - t["fret"]] += 1
+            std, drop = vote[STANDARD[5]], vote[DROP_D[5]]
+            if std != drop:
+                votes[pno, si] = drop > std
+    if not votes:  # 오선보가 없으면 첫 쪽에 적힌 안내를 따른다
+        text = doc[0].get_text() if doc.page_count else ""
+        drop = re.search(r"drop(?:ped)?[ -]?D\b|드롭 ?D", text, re.I) and not re.search(r"standard", text, re.I)
+        return {(p, i): DROP_D for p, k in enumerate(counts) for i in range(k)} if drop else {}
+    # 6번줄을 쓰지 않은 보표는 같은 기타의 다른 보표를 따른다: 한 단에 타브가 m줄이면 m줄마다 같은 기타
+    for m in range(1, 5):
+        same = defaultdict(set)
+        for (_, si), v in votes.items():
+            same[si % m].add(v)
+        if all(k % m == 0 for k in counts) and all(len(v) == 1 for v in same.values()):
+            votes.update({(p, i): next(iter(same[i % m])) for p, k in enumerate(counts) for i in range(k) if same.get(i % m)})
+            break
+    return {k: DROP_D for k, v in votes.items() if v}
+
+
 def staff_line_width(page):
-    ws = [p.get("width") or 0.5 for p in drawings(page)
-          if any(it[0] == "l" and abs(it[1].y - it[2].y) < 0.3 and abs(it[1].x - it[2].x) > 100 for it in p["items"])]
-    ws.sort()
-    return ws[len(ws) // 2] if ws else 0.5
+    """보표 줄 굵기: 그은 길이를 모두 더해 가장 긴 굵기. 줄을 토막 내 그린 악보에서는 긴 선이 'let ring' 점선뿐일 수 있다."""
+    total = Counter()
+    for p in drawings(page):
+        for it in p["items"]:
+            if it[0] == "l" and abs(it[1].y - it[2].y) < 0.3:
+                total[p.get("width") or 0.5] += abs(it[1].x - it[2].x)
+    return max(total, key=total.get) if total else 0.5
+
+
+def spread_crowded(writes):
+    """한 줄에 빽빽한 숫자가 두 자리로 늘어 서로 겹치면, 겹친 것들만 같은 비율로 줄인다. writes를 고친다."""
+    rows = defaultdict(list)
+    for k, (_, items, _, _) in enumerate(writes):
+        for txt, pt, fn, fs, _why in items:
+            w = fitz.get_text_length(txt, fontname=fn, fontsize=fs)
+            rows[round(pt.y)].append((pt.x + w / 2, w, k))
+    tight, scale = set(), 1
+    for row in rows.values():
+        row.sort()
+        for (xa, wa, a), (xb, wb, b) in zip(row, row[1:]):
+            if xb - xa < (wa + wb) / 2 + 0.1:
+                tight |= {a, b}
+                scale = min(scale, (xb - xa - 0.7) / ((wa + wb) / 2))
+    for row in rows.values():  # 줄인 숫자 바로 옆의 두 자리 숫자도 크기를 맞춘다
+        for near in (row, row[::-1]):
+            for (xa, _, a), (xb, _, b) in zip(near, near[1:]):
+                if a in tight and abs(xb - xa) < 12 and len(writes[b][1][0][0]) > 1:
+                    tight.add(b)
+    scale = max(scale, 0.6)
+    for k in tight:
+        clear, [(txt, pt, fn, fs, why)], lines, diamonds = writes[k]
+        w = fitz.get_text_length(txt, fontname=fn, fontsize=fs)
+        pt = fitz.Point(pt.x + w * (1 - scale) / 2, pt.y - fs * 0.36 * (1 - scale))
+        writes[k] = (clear, [(txt, pt, fn, fs * scale, why)], lines, diamonds)
 
 
 COLORS = {"relocated": (0.0, 0.35, 0.85), "octave": (0.9, 0.4, 0.0),
@@ -467,9 +554,14 @@ def overlay(page, writes, lw, highlight=False, debug=False):
         out.append("%.4f %.4f %.4f %.4f re f" % (r.x0, r.y0, r.width, r.height))
     out.append("0 0 0 RG 0 J 0 j [] 0 d")
     text, fonts = [], set()
+    mended = [ln for w in writes for ln in w[2]]
+    for y, x0, x1 in mended:
+        out.append(f"{lw:g} w {at(x0, y)} m {at(x1, y)} l S")
+    for clear, items, lines, _ in writes:  # 이은 줄이, 다른 줄에서 그 자리로 옮겨 온 숫자를 가로지르지 않게 다시 비운다
+        if items and not lines and any(clear.y0 < y < clear.y1 and x0 < clear.x1 and x1 > clear.x0 for y, x0, x1 in mended):
+            r = fitz.Rect(clear) * to_pdf
+            out.append("%.4f %.4f %.4f %.4f re f" % (r.x0, r.y0, r.width, r.height))
     for clear, items, lines, diamonds in writes:
-        for y, x0, x1 in lines:
-            out.append(f"{lw:g} w {at(x0, y)} m {at(x1, y)} l S")
         for r in diamonds:  # 속이 빈 ◇ (원본 글리프 크기)
             cx, cy = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
             out.append(f"0.55 w {at(r.x0, cy)} m {at(cx, r.y0)} l {at(r.x1, cy)} l {at(cx, r.y1)} l h B")
@@ -488,11 +580,12 @@ def overlay(page, writes, lw, highlight=False, debug=False):
     shape.commit()
 
 
-def process(src, n, dst, debug=False, highlight=False, max_fret=22, plan=None, plans=None, capo=0, marked=None, bass_fret=20):
+def process(src, n, dst, debug=False, highlight=False, max_fret=22, plan=None, plans=None, capo=0, marked=None, bass_fret=20, tunings=None):
     """plan: 코드 표기용 (음이름 칸, ♭ 선호). 오선보를 함께 옮길 때 조표와 #·♭을 맞추려고 넘긴다.
     plans: 조가 중간에 바뀌는 곡용. 쪽 번호 → [(오선보 윗줄 y, [(조표 x, plan)])]
     capo: 이만큼 카포로 올린다. 악보는 그대로 두고(n=0) 카포 때문에 닿지 않는 높은 음만 옮긴 뒤 'Capo N'을 적는다.
     bass_fret: 4줄 베이스 타브에 쓸 최대 프렛 (max_fret은 6줄 기타용)
+    tunings: staff_tunings의 결과. src의 오선보를 이미 옮겼으면(plan이 있으면) 숫자와 견줄 수 없으므로 원본에서 구해 넘긴다.
     marked: 바뀐 곳을 색으로 표시한 사본도 함께 저장할 경로."""
     doc = fitz.open(src)
     doc2 = fitz.open(src) if marked else None
@@ -504,6 +597,8 @@ def process(src, n, dst, debug=False, highlight=False, max_fret=22, plan=None, p
     chord_map = {}
     flat = plan
     first_chords = None
+    if tunings is None:
+        tunings = {} if plan else staff_tunings(doc)
     for pno, page in enumerate(doc):
         staves = find_staves(page)
         tab_staves = find_tabs(staves)
@@ -519,7 +614,7 @@ def process(src, n, dst, debug=False, highlight=False, max_fret=22, plan=None, p
         lw = staff_line_width(page)
         harm = find_harmonics(chars, tokens, tab_staves)
         for si, (ys, sx0, sx1) in enumerate(tab_staves):
-            neck = dict(tuning=TUNINGS[len(ys)], max_fret=bass_fret if len(ys) == 4 else max_fret)
+            neck = dict(tuning=tunings.get((pno, si), TUNINGS[len(ys)]) if len(ys) == 6 else TUNINGS[len(ys)], max_fret=bass_fret if len(ys) == 4 else max_fret)
             staff_toks = [t for t in tokens if t["staff"] == si]
             beats = group_beats([t for t in staff_toks if id(t) not in harm])
             res = relocate_staff([[(t["string"], t["fret"]) for t in b] for b in beats], n, **neck)
@@ -532,6 +627,8 @@ def process(src, n, dst, debug=False, highlight=False, max_fret=22, plan=None, p
                     if id(head) not in harm_res:
                         harm_res[id(head)] = transpose_harmonic(head["string"], head["fret"], n, **neck)
                     jobs.append((t, *harm_res[id(head)]))
+
+            first = len(writes)
 
             def lines_in(r):
                 return [(y, r.x0, r.x1) for y in ys if r.y0 <= y <= r.y1]
@@ -593,6 +690,10 @@ def process(src, n, dst, debug=False, highlight=False, max_fret=22, plan=None, p
                     report[why] += 1
                     issues.append(dict(page=pno + 1, kind=why,
                                        text=f"{loc} {t['string']}번줄 {t['fret']} → {ns}번줄 {nf} ({label[why]})"))
+
+            tab_writes = writes[first:]
+            spread_crowded(tab_writes)
+            writes[first:] = tab_writes
 
         for ch in chords:
             if n == 0:

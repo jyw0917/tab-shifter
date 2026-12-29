@@ -143,6 +143,30 @@ def test_lines_broken_around_numbers():
     assert j["counts"]["frets"] == 3 and read_tab(out) == [(4, 5), (3, 7), (2, 9)]
 
 
+def test_crowded_numbers_leave_only_scraps_of_line():
+    """같은 줄에 숫자가 빽빽하면 타브 줄이 짧은 토막만 남는다(Guitar Pro). 그래도 네 줄로 알아보고, 두 자리가 돼도 겹치지 않게 쓴다."""
+    xs = [60 + 7.3 * i for i in range(67)]
+    s = bass_score([(x, 4, 9) for x in xs])
+    y = s.tab[3]
+    s.out.remove(f"0.5 w 40.00 {y:.2f} m 560.00 {y:.2f} l S")
+    s.line(40, y, xs[0], y, .5)
+    for x in xs[:-1]:
+        s.line(x + 5, y, x + 7.3, y, .5)
+    s.line(xs[-1] + 5, y, 560, y, .5)
+    _, j, out = convert(s.pdf(), 2)
+    assert j["counts"]["frets"] == len(xs)
+    page = fitz.open("pdf", out)[0]
+    new = sorted((sp["chars"][0][3][0], sp["chars"][-1][3][2]) for sp in page.get_texttrace()
+                 if "".join(chr(c[0]) for c in sp["chars"]) == "11")
+    assert len(new) == len(xs) and all(a[1] < b[0] for a, b in zip(new, new[1:]))
+
+
+def test_ledger_lines_are_not_staff_lines():
+    """오선 위아래 덧줄이 여럿 늘어서도 보표 줄로 세지 않는다."""
+    pdf = bass_score([(x, 1, 19) for x in range(60, 540, 15)]).pdf()
+    assert sorted(len(s[0]) for s in find_staves(fitz.open("pdf", pdf)[0]) if s[2] - s[1] > 100) == [4, 5]
+
+
 GP = glob.glob(os.path.join(os.path.dirname(__file__), "..", "..", "samples", "*베이스.pdf"))
 
 

@@ -165,13 +165,14 @@ BASS = (43, 38, 33, 28)
 SPELL = [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (3, 0), (3, 1), (4, 0), (4, 1), (5, 0), (5, 1), (6, 0)]
 
 
-def bass_score(tab, sig=0, chords=(), font=None, mute_line=False, tab_size=6.2):
-    """낮은음자리표 오선보 + 4줄 타브. tab: [(x, 줄, 프렛)]. 오선보는 실제보다 한 옥타브 높게 적는다."""
-    s = Score(sig, font, clefs="??")
+def bass_score(tab, sig=0, chords=(), font=None, mute_line=False, tab_size=6.2, tuning=BASS):
+    """낮은음자리표 오선보 + 4줄 타브. tab: [(x, 줄, 프렛)]. 오선보는 실제보다 한 옥타브 높게 적는다.
+    tuning에 줄 여섯 개를 넣으면 높은음자리표 오선보 + 6줄 기타 타브."""
+    s = Score(sig, font, clefs="??" if len(tuning) == 4 else "&?")
     keep = [o for o in s.out if not any(f" {s.bot[1] + k * G:.2f} " in o for k in (0, 1, 2, 3, 4))]
     low = [f"{s.bot[1] + (q - 2) * G / 2:.2f} Tm" for q in SHARPS + FLATS]
     s.out = [o for o in keep if not any(v in o for v in low)]
-    s.tab = [160 - 6.4 * i for i in range(4)]
+    s.tab = [160 - 6.4 * i for i in range(len(tuning))]
     for y in s.tab:
         s.line(40, y, 560, y, .5)
     s.line(40, s.tab[-1], 40, s.bot[0] + 4 * G, .8)
@@ -182,7 +183,7 @@ def bass_score(tab, sig=0, chords=(), font=None, mute_line=False, tab_size=6.2):
         s.text(x, y, name)
     for x, string, fret in tab:
         paren, fret = isinstance(fret, str), int(str(fret).strip('()'))
-        m = BASS[string - 1] + fret + 12
+        m = tuning[string - 1] + fret + 12
         letter, alter = SPELL[m % 12]
         s.note(0, x, m // 12 * 7 - 7 + letter, alter, stem=0)
         y = s.tab[string - 1]

@@ -1,5 +1,11 @@
 """재배치 엔진 단위 테스트 (WORK_PLAN Phase 2 필수 케이스).  실행: cd backend && python -m pytest -q"""
-from app.engine.relocate import pitch, relocate_staff
+import fitz
+import pytest
+
+from app.engine import transpose_notation
+from app.engine.relocate import DROP_D, STANDARD, pitch, relocate_staff
+from app.engine.transpose import staff_tunings
+from piano import bass_score
 
 E6, A5, D4, G3, B2, E1 = 6, 5, 4, 3, 2, 1
 
@@ -176,3 +182,54 @@ def test_dropped_note_fills_gap_with_chord_tone():
     f_major = {5, 9, 0}                                           # F, A, C
     assert all(pitch(s, f) % 12 in f_major for s, f, _ in out if f is not None)
     assert sorted((s, f) for s, f, _ in out) == [(E1, 1), (B2, 1), (G3, 2), (D4, 3), (A5, 3), (E6, 1)]
+
+
+def sounds(beat, tuning):
+    return sorted(tuning[s - 1] + f for s, f, *_ in beat if f is not None)
+
+
+def test_wide_chord_with_too_low_bass_moves_only_the_bass():
+    """드롭 D의 0-9-11-11-10-9를 2키 내리면 맨 아래 음만 기타에 없다 → 그 음만 한 옥타브 올리고 나머지는 그대로."""
+    chord = [(1, 9), (2, 10), (3, 11), (4, 11), (5, 9), (6, 0)]
+    out = relocate_staff([chord], -2, DROP_D)[0]
+    assert {s: f for s, f, _ in out} == {1: 7, 2: 8, 3: 9, 4: 9, 5: 7, 6: 10}
+
+
+def test_chord_that_needs_both_octave_and_dropping_a_double():
+    chord = [(1, 0), (2, 3), (3, 4), (4, 4), (5, 2)]
+    out = relocate_staff([chord], -6)[0]
+    assert all(why != "failed" for *_, why in out)
+    assert {p % 12 for p in sounds(out, STANDARD)} == {(STANDARD[s - 1] + f - 6) % 12 for s, f in chord}
+
+
+def test_power_chord_in_drop_d_keeps_its_notes():
+    for n in range(-6, 7):
+        out = relocate_staff([[(6, 0), (5, 0), (4, 0)]], n, DROP_D)[0]
+        assert all(why != "failed" for *_, why in out)
+        assert {p % 12 for p in sounds(out, DROP_D)} == {(38 + n) % 12, (45 + n) % 12}
+
+
+def drop_d_score(tuning):
+    beats = [(80, [(6, 0), (5, 0), (4, 0)]), (120, [(6, 5), (5, 5), (4, 7)]), (160, [(6, 2)]), (200, [(5, 0)]), (240, [(4, 0)]), (280, [(6, 3)])]
+    return bass_score([(x, s, f) for x, b in beats for s, f in b], tuning=tuning), [b for _, b in beats]
+
+
+@pytest.mark.parametrize("tuning", [STANDARD, DROP_D])
+def test_tuning_is_read_from_the_staff_above(tuning, tmp_path):
+    score, beats = drop_d_score(tuning)
+    src = tmp_path / "a.pdf"
+    src.write_bytes(score.pdf())
+    assert staff_tunings(fitz.open(src)) == ({(0, 0): DROP_D} if tuning is DROP_D else {})
+    for n in range(-6, 7):  # 오선보를 먼저 옮긴 뒤에도 원본에서 본 튜닝을 쓴다
+        r = transpose_notation(str(src), str(tmp_path / "m.pdf"), n) if n else None
+        assert r is None or r["tunings"] == staff_tunings(fitz.open(src))
+
+
+def test_drop_d_label_is_used_when_there_is_no_staff():
+    for label, want in (("<Drop D Tuning>", True), ("Standard tuning", False), ("Drop Dead", False)):
+        doc = fitz.open()
+        page = doc.new_page()
+        page.insert_text((60, 60), label)
+        for i in range(6):
+            page.draw_line((40, 150 + 6.4 * i), (560, 150 + 6.4 * i))
+        assert bool(staff_tunings(doc)) == want

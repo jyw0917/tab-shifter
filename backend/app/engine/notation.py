@@ -12,7 +12,7 @@ from collections import Counter, defaultdict
 
 import fitz
 
-from .transpose import SMUFL, find_chords, find_staves, find_tabs, page_chars
+from .transpose import SMUFL, find_chords, find_staves, find_tabs, page_chars, staff_tunings
 
 
 class Unsupported(Exception):
@@ -821,6 +821,7 @@ def transpose_notation(src, dst, n, strict=False):
 
     strict: 건반용. 오선보가 전부라서 음자리표를 못 찾은 보표가 있으면 짐작하지 않고 물러난다."""
     doc, state, stat, staves = fitz.open(src), {}, Counter(), 0
+    tunings = staff_tunings(fitz.open(src))
     for page in doc:
         five = sum(len(ys) == 5 and x1 - x0 > 40 for ys, x0, x1 in find_staves(page))
         if not five:
@@ -836,5 +837,5 @@ def transpose_notation(src, dst, n, strict=False):
         raise Unsupported("음표를 찾지 못함")
     doc.save(dst, garbage=3, deflate=True)
     return dict(notes=stat["heads"], plan=(state["L"] % 7, state["f"] + state["df"] < 0),
-                plans=state["plans"], warnings=stat["lone_acc"], missed=stat["unassigned_head"],
+                plans=state["plans"], tunings=tunings, warnings=stat["lone_acc"], missed=stat["unassigned_head"],
                 sig=[state["f"], state["f"] + state["df"]], stat=dict(stat))
