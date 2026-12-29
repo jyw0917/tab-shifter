@@ -1008,6 +1008,9 @@ def enlarge(page, ink=110):
     zoom = big["width"] / fitz.Rect(big["bbox"]).width
     if zoom * 72 > 175:
         return None
+    got = load(page)
+    if got and G / got[2] * zoom >= 8:  # 그대로도 오선이 넉넉히 크다
+        return None
     pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), colorspace=fitz.csGRAY, annots=False)
     staves = find_faint_staves(pix)
     gap = sorted(q[1] for q in staves)[len(staves) // 2] if staves else 99

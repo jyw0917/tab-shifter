@@ -14,6 +14,7 @@ import fitz
 
 from .engine import Unsupported, analyze, look_images, process, transpose_images, transpose_notation
 from .engine.notation import choose_interval
+from .engine.photo import photo_kind, photo_to_pdf
 from .engine.transpose import signature_key
 
 MAX_MB = int(os.environ.get("MAX_FILE_MB", "20"))
@@ -43,6 +44,13 @@ def write_meta(d: Path, meta: dict):
 
 
 def analyze_upload(data: bytes, filename, storage: Path):
+    if photo_kind(data):
+        try:
+            data = photo_to_pdf(data)
+        except Exception:
+            raise ScoreError(422, "사진을 열 수 없습니다. 파일이 손상되었거나 너무 클 수 있습니다.")
+    elif not data.startswith(b"%PDF"):
+        raise ScoreError(415, "PDF나 사진(JPG, PNG) 파일만 올릴 수 있습니다.")
     try:
         doc = fitz.open(stream=data, filetype="pdf")
     except Exception:

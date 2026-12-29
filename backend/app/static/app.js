@@ -85,8 +85,8 @@ function showError(el, msg) { el.textContent = msg; el.hidden = !msg; }
 
 async function upload(file) {
   showError($("#upload-error"), "");
-  if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
-    showError($("#upload-error"), "PDF 파일만 올릴 수 있습니다.");
+  if (!/\.(pdf|jpe?g|png)$/i.test(file.name) && !["application/pdf", "image/jpeg", "image/png"].includes(file.type)) {
+    showError($("#upload-error"), "PDF나 사진(JPG, PNG) 파일만 올릴 수 있습니다.");
     return;
   }
   if (file.size > 20 * 1024 * 1024) {
@@ -100,7 +100,7 @@ async function upload(file) {
   updateOptions();
   try {
     const info = await backend.analyze(file);
-    renderFileInfo(info);
+    renderFileInfo(info, file.name);
     state.upload = info;
     showReason();
   } catch (err) {
@@ -108,17 +108,17 @@ async function upload(file) {
     showError($("#upload-error"), err.message || "업로드에 실패했습니다.");
   } finally {
     dz.classList.remove("busy");
-    $(".dz-main").innerHTML = "다른 PDF를 끌어다 놓거나 <u>클릭해서 고르세요</u>";
+    $(".dz-main").innerHTML = "다른 파일을 끌어다 놓거나 <u>클릭해서 고르세요</u>";
     updateOptions();
   }
 }
 
-function renderFileInfo(info) {
+function renderFileInfo(info, original) {
   const el = $("#file-info");
   el.innerHTML = "";
   const name = document.createElement("span");
   name.className = "name";
-  name.textContent = `📄 ${info.filename}.pdf`;
+  name.textContent = `📄 ${original}`;
   el.append(name);
   const tags = [`${info.pages}페이지`];
   if (info.frets) tags.push(`타브 ${info.tab_staves}줄`, `숫자 ${info.frets}개`);

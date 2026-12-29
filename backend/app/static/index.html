@@ -10,7 +10,7 @@
   <header class="top">
     <div class="wrap">
       <h1>TabShift</h1>
-      <p class="sub">기타·베이스 타브 악보나 건반 오선지 PDF의 키를 바꿔 드립니다. 제목과 가사는 그대로 둡니다.</p>
+      <p class="sub">기타·베이스 타브 악보나 건반 오선지의 키를 바꿔 드립니다. 제목과 가사는 그대로 둡니다.</p>
     </div>
   </header>
 
@@ -42,12 +42,12 @@
     <section class="card" id="upload-card" aria-disabled="true">
       <h2><span class="step">2</span>악보 올리기</h2>
       <label id="dropzone" class="dropzone" tabindex="0">
-        <input id="file-input" type="file" accept="application/pdf,.pdf" hidden>
+        <input id="file-input" type="file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" hidden>
         <div class="dz-icon" aria-hidden="true">
           <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 17v-6"/><path d="m9 13 3-3 3 3"/></svg>
         </div>
-        <div class="dz-main">PDF를 여기로 끌어다 놓거나 <u>클릭해서 고르세요</u></div>
-        <div class="dz-hint">최대 20MB · 30페이지 · 악보 프로그램에서 내보낸 PDF<br>건반 오선지는 선명한 그림 악보도 됩니다</div>
+        <div class="dz-main">PDF나 사진을 여기로 끌어다 놓거나 <u>클릭해서 고르세요</u></div>
+        <div class="dz-hint">최대 20MB · 30페이지 · PDF, JPG, PNG<br>타브는 악보 프로그램에서 내보낸 PDF만, 건반 오선지는 선명한 사진도 됩니다</div>
       </label>
       <div id="file-info" class="file-info" hidden></div>
       <div id="upload-error" class="alert error" hidden></div>
@@ -136,7 +136,7 @@
     <footer class="notes">
       <p data-browser hidden>악보는 <b>이 기기 안에서만 처리</b>되고 어디로도 전송되지 않습니다. 이용 권한이 있는 악보만 변환해 주세요.</p>
       <p data-server>올린 파일과 결과는 <b>1시간 후 자동으로 삭제</b>되며 다른 사람에게 공유되지 않습니다. 이용 권한이 있는 악보만 올려 주세요.</p>
-      <p>건반 오선지는 <b>그림으로 된 PDF</b>도 반듯하고 선명하면 읽어서 바꿉니다. 틀린 곳이 있을 수 있으니 원본과 비교해 주세요. 그림이 아닌 PDF는 Finale나 Guitar Pro로 만든 악보만 음표를 바꿀 수 있습니다. 음자리표는 높은음·낮은음자리표만 됩니다. 타브 악보는 오선지 음표를 못 바꾸면 타브와 코드만 바꾸고 결과에 안내가 나옵니다.</p>
+      <p>건반 오선지는 <b>사진(JPG, PNG)이나 그림으로 된 PDF</b>도 반듯하고 선명하면 읽어서 바꿉니다. 사진은 한 번에 한 장씩, 악보를 정면에서 평평하게 찍어 주세요. 틀린 곳이 있을 수 있으니 원본과 비교해 주세요. 그림이 아닌 PDF는 Finale나 Guitar Pro로 만든 악보만 음표를 바꿀 수 있습니다. 음자리표는 높은음·낮은음자리표만 됩니다. 타브 악보는 오선지 음표를 못 바꾸면 타브와 코드만 바꾸고 결과에 안내가 나옵니다.</p>
       <p><a href="https://github.com/jyw0917/tab-shifter" target="_blank" rel="noopener">소스 코드</a> (AGPL-3.0) · PDF 처리: <a href="https://github.com/pymupdf/PyMuPDF" target="_blank" rel="noopener">PyMuPDF</a></p>
     </footer>
   </main>

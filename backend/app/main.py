@@ -1,7 +1,7 @@
 """TabShift 웹 서버 (FastAPI). 화면(static/)과 API를 한 서버에서 제공한다.
 
 API
-  POST /api/analyze                   PDF 업로드 → 악보 종류별 지원 여부·페이지·보표 수·원키 추정
+  POST /api/analyze                   PDF·사진 업로드 → 악보 종류별 지원 여부·페이지·보표 수·원키 추정
   POST /api/transpose                 {upload_id, semitones, kind(tab|bass|keys), max_fret, capo} → 변환 결과·리포트
   GET  /api/jobs/{job_id}/download    결과 PDF 다운로드 (?marked=1 이면 변경 표시본)
   GET  /api/preview/{id}/{which}/{n}  페이지 미리보기 PNG (which: original | result | marked)
@@ -151,8 +151,6 @@ def api_analyze(request: Request, file: UploadFile = File(...)):
     data = file.file.read(MAX_MB * 1024 * 1024 + 1)
     if len(data) > MAX_MB * 1024 * 1024:
         raise HTTPException(413, f"파일이 너무 큽니다. 최대 {MAX_MB}MB까지 올릴 수 있습니다.")
-    if not data.startswith(b"%PDF"):
-        raise HTTPException(415, "PDF 파일만 올릴 수 있습니다.")
     with pdf_turn(quick=True):
         return analyze_upload(data, file.filename, STORAGE)
 

@@ -40,7 +40,7 @@ def test_whole_flow_and_only_latest_files_kept():
 
 
 def test_problems_come_back_as_messages():
-    assert call("analyze", b"hello", filename="a.pdf") == (False, "PDF 파일만 올릴 수 있습니다.")
+    assert call("analyze", b"hello", filename="a.pdf") == (False, "PDF나 사진(JPG, PNG) 파일만 올릴 수 있습니다.")
     _, up = call("analyze", make_tab_pdf(E5), filename="a.pdf")
     ok, msg = call("transpose", upload_id=up["upload_id"], kind="keys", semitones=1, max_fret=None, capo=False)
     assert not ok and "기타 타브" in msg

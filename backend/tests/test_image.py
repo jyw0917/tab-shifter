@@ -10,6 +10,7 @@ from app.engine import analyze, transpose_images
 from app.engine.image_chords import find_image_chords
 from app.engine.image_read import read_page
 from app.engine.image_score import sort_parts
+from app.engine.photo import photo_to_pdf
 from app.engine.transpose import shift_note
 from piano import BOTTOM, FLATS, SHARPS, midi, sig_alter
 
@@ -326,3 +327,38 @@ def test_small_pictures_are_read_only_when_the_strokes_are_bold(tmp_path, ask):
     for bold, image in ((True, "keys"), (False, "blurry")):
         data = open(lead_page(1, bold).pdf(tmp_path / f"{bold}.pdf", dpi=84), "rb").read()
         assert ask("analyze", data, filename="a.pdf")[1]["image"] == image
+
+
+def photo(p, kind, dpi=200, shade=False, turned=False):
+    """악보 첫 쪽을 사진 파일로. shade: 한쪽이 어두운 종이, turned: 옆으로 누인 채 회전 정보만 적힌 JPG"""
+    pix = p.doc[0].get_pixmap(matrix=fitz.Matrix(dpi / 72, dpi / 72).prerotate(-90 if turned else 0), colorspace=fitz.csGRAY)
+    if shade:
+        w, st, src = pix.width, pix.stride, pix.samples
+        cols = [bytes(v * (110 + 110 * x // w) // 255 for v in range(256)) for x in range(0, w, 8)]
+        data = b"".join(src[y * st + x:y * st + min(x + 8, w)].translate(cols[x // 8]) for y in range(pix.height) for x in range(0, w, 8))
+        pix = fitz.Pixmap(fitz.csGRAY, w, pix.height, data, False)
+    data = pix.tobytes(kind)
+    if turned:
+        exif = b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0"
+        data = data[:2] + b"\xff\xe1" + (len(exif) + 2).to_bytes(2, "big") + exif + data[2:]
+    return data
+
+
+@pytest.mark.parametrize("kind,how", [("png", {}), ("jpg", {"shade": True}), ("jpg", {"turned": True})])
+def test_photos_are_read_like_picture_pdfs(tmp_path, ask, kind, how):
+    data = photo(full_page(3), kind, **how)
+    ok, up = ask("analyze", data, filename=f"내 악보.{kind}")
+    assert ok and up["image"] == "keys" and up["filename"] == "내 악보" and up["key"] == "A"
+    ok, job = ask("transpose", upload_id=up["upload_id"], kind="keys", semitones=-2, max_fret=None, capo=False)
+    assert ok and job["notation"]["notes"] == 44 and not job["issues"] and job["filename"] == "내 악보_-2.pdf"
+
+
+def test_broken_photos_are_told(ask):
+    ok, msg = ask("analyze", b"\xff\xd8\xff" + b"x" * 50, filename="a.jpg")
+    assert not ok and "사진을 열 수 없습니다" in msg
+
+
+def test_clean_pictures_keep_their_tones():
+    p = Picture()
+    out = fitz.open("pdf", photo_to_pdf(photo(p, "png")))[0]
+    assert out.rect.width == 842 and max(out.get_pixmap(colorspace=fitz.csGRAY).samples) == 255

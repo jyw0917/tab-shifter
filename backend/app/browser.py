@@ -22,8 +22,6 @@ def do_analyze(data, filename):
     data = bytes(data)
     if len(data) > MAX_MB * 1024 * 1024:
         raise ScoreError(413, f"파일이 너무 큽니다. 최대 {MAX_MB}MB까지 올릴 수 있습니다.")
-    if not data.startswith(b"%PDF"):
-        raise ScoreError(415, "PDF 파일만 올릴 수 있습니다.")
     info = analyze_upload(data, filename, STORAGE)
     keep_only("upload", info["upload_id"])
     return info

@@ -3,7 +3,7 @@
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.29.3/full/";
 const VERSION = new URL(self.location).search; // 배포할 때마다 바뀌는 값. 옛 엔진이 캐시에서 나오지 않게 한다
 const FILES = ["service.py", "browser.py", "engine/__init__.py", "engine/transpose.py", "engine/notation.py", "engine/relocate.py",
-  "engine/image_read.py", "engine/image_chords.py", "engine/image_score.py"];
+  "engine/image_read.py", "engine/image_chords.py", "engine/image_score.py", "engine/photo.py"];
 
 let call, current; // current: 지금 하는 일의 번호
 const ready = (async () => {
